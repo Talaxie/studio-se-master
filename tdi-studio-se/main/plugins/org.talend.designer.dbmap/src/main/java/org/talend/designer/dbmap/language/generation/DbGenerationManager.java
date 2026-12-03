@@ -1559,6 +1559,11 @@ public abstract class DbGenerationManager {
             String inputTableName = inputTable.getName();
             IMetadataTable metadataTable = iconn.getMetadataTable();
             INode source = iconn.getSource();
+            String qualifiedName = getExplicitQualifiedInputName(component, iconn, inputTable.getTableName());
+            if (qualifiedName != null) {
+                appendSqlQuery(sb, qualifiedName);
+                return;
+            }
             String tableName = metadataTable.getTableName();
             if (isELTDBMap(source)) {
                 String deliveredTable = null;
@@ -1785,6 +1790,24 @@ public abstract class DbGenerationManager {
                             String tName = iconn.getName();
                             if ((originaltableName.equals(tName) || tableValue.equals(tName))
                                     && metadataTable != null) {
+                                String qualifiedName = aliasFlag ? null
+                                        : getExplicitQualifiedInputName(component, iconn, originaltableName);
+                                if (qualifiedName != null) {
+                                    for (IMetadataColumn column : metadataTable.getListColumns()) {
+                                        if (columnValue.equals(column.getLabel())) {
+                                            String columnName = column.getOriginalDbColumnName();
+                                            if (columnName == null || columnName.isEmpty() || isRefTableConnection(iconn)) {
+                                                columnName = columnValue;
+                                            }
+                                            String replacement = qualifiedName + "." + adaptQuoteForTableAndColumnName(
+                                                    component, getColumnName(iconn, columnName, quote));
+                                            expression = replaceQualifiedColumn(expression, tableValue + "." + columnValue,
+                                                    replacement);
+                                            break;
+                                        }
+                                    }
+                                    break;
+                                }
                                 List<IMetadataColumn> lColumn = metadataTable.getListColumns();
                                 String tableName = metadataTable.getTableName();
                                 String tableColneName = tableName;
@@ -1924,6 +1947,19 @@ public abstract class DbGenerationManager {
         }
 
         return expression;
+    }
+
+    private String replaceQualifiedColumn(String expression, String reference, String replacement) {
+        // Match literals before locations, so an identical name inside a SQL string is left alone.
+        Pattern pattern = Pattern.compile("'(?:''|[^'])*'|(?<![\\w$#@.])(" + Pattern.quote(reference)
+                + ")(?![\\w$#@.])");
+        Matcher matcher = pattern.matcher(expression);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group(1) == null
+                    ? matcher.group() : replacement));
+        }
+        return matcher.appendTail(result).toString();
     }
 
     public String adaptQuoteForTableAndColumnName(DbMapComponent component, String columnEntry) {
@@ -2073,6 +2109,10 @@ public abstract class DbGenerationManager {
         String quote = getQuote(component);
         List<IConnection> inputConnections = (List<IConnection>) component.getIncomingConnections();
         IConnection iconn = this.getConnectonByName(inputConnections, tableName);
+        String qualifiedName = getExplicitQualifiedInputName(component, iconn, tableName);
+        if (qualifiedName != null) {
+            return qualifiedName;
+        }
         INode source = iconn.getSource();
         String handledTableName = "";
         boolean inputIsELTDBMap = false;
@@ -2187,6 +2227,14 @@ public abstract class DbGenerationManager {
         }
         return tableName;
 
+    }
+
+    /**
+     * Dialect hook for physical input names with an explicit qualification beyond schema and table.
+     * A null result keeps the existing resolution from the source component parameters.
+     */
+    protected String getExplicitQualifiedInputName(DbMapComponent component, IConnection connection, String tableName) {
+        return null;
     }
 
     protected String handledParameterValues(String originalValue) {
