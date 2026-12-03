@@ -3219,6 +3219,22 @@ public class DataProcess implements IGeneratingProcess {
         }
         DataConnection connection = (DataConnection) connections.get(0);
 
+        // the parallel execution is run by two technical components: without them, generate the sequential code
+        // rather than a flow cut in two
+        IComponent component = ComponentsFactoryProvider.getInstance().get("tAsyncOut", //$NON-NLS-1$
+                ComponentCategory.CATEGORY_4_DI.getName());
+        IComponent asyncInComponent = ComponentsFactoryProvider.getInstance().get("tAsyncIn", //$NON-NLS-1$
+                ComponentCategory.CATEGORY_4_DI.getName());
+        if (component == null || asyncInComponent == null) {
+            ExceptionHandler.log("The components tAsyncOut and tAsyncIn are not available: " //$NON-NLS-1$
+                    + graphicalNode.getUniqueName() + " is not executed in parallel."); //$NON-NLS-1$
+            IElementParameter refParallelizeParameter = refNode.getElementParameter(EParameterName.PARALLELIZE.getName());
+            if (refParallelizeParameter != null) {
+                refParallelizeParameter.setValue(Boolean.FALSE);
+            }
+            return;
+        }
+
         // remove this connection from input list, as the input will be tAsyncIn
         refNode.getIncomingConnections().remove(connection);
         // take only the first connection, as this kind of component won't support multi input connections
@@ -3226,11 +3242,6 @@ public class DataProcess implements IGeneratingProcess {
         String suffix = graphicalNode.getUniqueName();
 
         // create tAsyncOut component
-        IComponent component = ComponentsFactoryProvider.getInstance().get("tAsyncOut", //$NON-NLS-1$
-                ComponentCategory.CATEGORY_4_DI.getName());
-        if (component == null) {
-            return;
-        }
         DataNode asyncOutNode = new DataNode(component, "tAsyncOut_" + suffix); //$NON-NLS-1$
         asyncOutNode.setActivate(connection.isActivate());
         asyncOutNode.setStart(false);
@@ -3271,10 +3282,7 @@ public class DataProcess implements IGeneratingProcess {
         incomingConnections.add(connection);
 
         // create tAsyncIn component
-        component = ComponentsFactoryProvider.getInstance().get("tAsyncIn", ComponentCategory.CATEGORY_4_DI.getName()); //$NON-NLS-1$
-        if (component == null) {
-            return;
-        }
+        component = asyncInComponent;
         DataNode asyncInNode = new DataNode(component, "tAsyncIn_" + suffix); //$NON-NLS-1$
         asyncInNode.setActivate(connection.isActivate());
         asyncInNode.setStart(true);

@@ -34,7 +34,6 @@ import org.eclipse.swt.widgets.Display;
 import org.talend.commons.ui.runtime.image.EImage;
 import org.talend.commons.ui.runtime.image.ImageProvider;
 import org.talend.commons.ui.utils.workbench.gef.SimpleHtmlFigure;
-import org.talend.core.PluginChecker;
 import org.talend.core.model.process.IElementParameter;
 import org.talend.core.model.process.Problem.ProblemStatus;
 import org.talend.core.ui.CoreUIPlugin;
@@ -154,9 +153,7 @@ public class NodeContainerFigure extends Figure {
         markFigure.setImage(errorMarkImage);
         this.add(markFigure, null, 0);
 
-        if (PluginChecker.isTeamEdition()) {
-            addParallelFigure();
-        }
+        addParallelFigure();
 
         htmlStatusHint = new SimpleHtmlFigure();
 
@@ -327,7 +324,7 @@ public class NodeContainerFigure extends Figure {
      */
     private void updateParallelFigure(int status) {
 
-        if (!PluginChecker.isTeamEdition() || parallelFigure == null) {
+        if (parallelFigure == null) {
             return;
         }
 

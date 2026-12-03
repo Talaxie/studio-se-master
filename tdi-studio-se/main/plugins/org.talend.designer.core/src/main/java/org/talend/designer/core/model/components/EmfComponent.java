@@ -1350,9 +1350,9 @@ public class EmfComponent extends AbstractBasicComponent {
         param.setDefaultValue(param.getValue());
         listParam.add(param);
 
-        // These parameters is only work when TIS is loaded
+        // Parallel execution of an output component: run by the technical components tAsyncOut / tAsyncIn
         // GLiu Added for Task http://jira.talendforge.org/browse/TESB-4279
-        if (PluginChecker.isTeamEdition() && !ComponentCategory.CATEGORY_4_CAMEL.getName().equals(getPaletteType())) {
+        if (!ComponentCategory.CATEGORY_4_CAMEL.getName().equals(getPaletteType())) {
             boolean defaultParalelize = new Boolean(compType.getHEADER().isPARALLELIZE());
             param = new ElementParameter(node);
             param.setReadOnly(!defaultParalelize);

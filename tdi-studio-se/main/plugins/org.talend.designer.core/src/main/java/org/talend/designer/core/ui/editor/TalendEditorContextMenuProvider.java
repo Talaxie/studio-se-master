@@ -363,7 +363,7 @@ public class TalendEditorContextMenuProvider extends ContextMenuProvider {
             // see feature 5027
             action = new ParallelExecutionAction(part);
             ((SelectionAction) action).update();
-            if (PluginChecker.isTeamEdition() && action.isEnabled()) {
+            if (action.isEnabled()) {
                 menu.appendToGroup(GROUP_OTHER, action);
             }
 

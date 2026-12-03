@@ -1,0 +1,38 @@
+<%
+    // tAsyncOut_<name> feeds the threads which run the parallelized component <name> in the sub process tAsyncIn_<name>.
+    String parallelizedName = cid.startsWith("tAsyncOut_") ? cid.substring("tAsyncOut_".length()) : cid;
+    String workerProcess = "tAsyncIn_" + parallelizedName;
+
+    String incomingName = null;
+    for (IConnection incoming : node.getIncomingConnections()) {
+        if (incoming.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+            incomingName = incoming.getName();
+            break;
+        }
+    }
+
+    // The threads read the rows from the connection going out of the tAsyncIn node.
+    String workerRowName = "pRow_" + incomingName;
+    INode workerNode = NodeUtil.getNodeByUniqueName(node.getProcess(), workerProcess);
+    if (workerNode != null) {
+        for (IConnection outgoing : workerNode.getOutgoingConnections()) {
+            if (outgoing.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+                workerRowName = outgoing.getName();
+                break;
+            }
+        }
+    }
+    String rowStruct = workerRowName + "Struct";
+
+    String unitSize = ElementParameterParser.getValue(node, "__UNIT_SIZE__");
+    if (unitSize == null || unitSize.trim().length() == 0) {
+        unitSize = "25000";
+    }
+    String threadNumber = ElementParameterParser.getValue(node, "__PARALLELIZE_NUMBER__");
+    if (threadNumber == null || threadNumber.trim().length() == 0) {
+        threadNumber = "2";
+    }
+    // Run the parallelized component once even when the flow has no row.
+    boolean keepEmpty = "true".equals(ElementParameterParser.getValue(node, "__PARALLELIZE_KEEP_EMPTY__"));
+    boolean isLog4jEnabled = "true".equals(ElementParameterParser.getValue(node.getProcess(), "__LOG4J_ACTIVATE__"));
+%>

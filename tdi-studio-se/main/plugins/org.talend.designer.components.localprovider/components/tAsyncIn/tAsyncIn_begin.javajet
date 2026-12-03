@@ -1,0 +1,37 @@
+<%@ jet
+	imports="
+        org.talend.core.model.process.IConnection
+        org.talend.core.model.process.IConnectionCategory
+        org.talend.core.model.process.INode
+        org.talend.designer.codegen.config.CodeGeneratorArgument
+	"
+%>
+<%
+    // This code is generated in the run() method of a routines.system.ParallelThread,
+    // see the parallelized branch of subprocess_header.javajet.
+    CodeGeneratorArgument codeGenArgument = (CodeGeneratorArgument) argument;
+    INode node = (INode) codeGenArgument.getArgument();
+    String cid = node.getUniqueName();
+    String rowName = null;
+    for (IConnection outgoing : node.getOutgoingConnections()) {
+        if (outgoing.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+            rowName = outgoing.getName();
+            break;
+        }
+    }
+    if (rowName != null) {
+%>
+    int nb_line_<%=cid%> = 0;
+    // Number of rows of the buffer being processed. The parallelized component uses it as batch size and commit
+    // interval: each buffer is written and committed before the thread asks for the next one.
+    int buffersSize_<%=cid%> = 0;
+    java.util.List<?> buffer_<%=cid%> = null;
+    while ((buffer_<%=cid%> = takeBuffer()) != null) {
+        buffersSize_<%=cid%> = buffer_<%=cid%>.size();
+        for (Object bufferedRow_<%=cid%> : buffer_<%=cid%>) {
+            checkStopped();
+            <%=rowName%> = (<%=rowName%>Struct) bufferedRow_<%=cid%>;
+            nb_line_<%=cid%>++;
+<%
+    }
+%>

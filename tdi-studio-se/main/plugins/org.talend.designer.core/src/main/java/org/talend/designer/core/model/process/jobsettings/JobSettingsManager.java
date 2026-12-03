@@ -25,7 +25,6 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.talend.core.CorePlugin;
-import org.talend.core.PluginChecker;
 import org.talend.core.database.EDatabaseTypeName;
 import org.talend.core.language.ECodeLanguage;
 import org.talend.core.language.LanguageManager;
@@ -72,8 +71,6 @@ public class JobSettingsManager {
     private static List<String> moduleNameList;
 
     private static List<String> moduleValueList;
-
-    private static boolean isTeamEdition = PluginChecker.isTeamEdition();
 
 
     public static List<IElementParameter> getJobSettingsParameters(IProcess process) {
@@ -256,17 +253,16 @@ public class JobSettingsManager {
         param.setShowIf("(MULTI_THREAD_EXECATION=='true' or MULTI_THREAD_EXECATION=='false')"); //$NON-NLS-1$
         paramList.add(param);
 
-        if (isTeamEdition) {
-            param = new ElementParameter(process);
-            param.setName(EParameterName.PARALLELIZE_UNIT_SIZE.getName());
-            param.setValue("25000"); //$NON-NLS-1$
-            param.setDisplayName(EParameterName.PARALLELIZE_UNIT_SIZE.getDisplayName());
-            param.setFieldType(EParameterFieldType.TEXT);
-            param.setCategory(EComponentCategory.EXTRA);
-            param.setNumRow(2);
-            param.setShow(!isJoblet);
-            paramList.add(param);
-        }
+        // number of rows handed over at once to a thread of a parallelized output component
+        param = new ElementParameter(process);
+        param.setName(EParameterName.PARALLELIZE_UNIT_SIZE.getName());
+        param.setValue("25000"); //$NON-NLS-1$
+        param.setDisplayName(EParameterName.PARALLELIZE_UNIT_SIZE.getDisplayName());
+        param.setFieldType(EParameterFieldType.TEXT);
+        param.setCategory(EComponentCategory.EXTRA);
+        param.setNumRow(2);
+        param.setShow(!isJoblet);
+        paramList.add(param);
         // achen modify to fix bug 0006241
         if (isJoblet) {
             param = new ElementParameter(process);
