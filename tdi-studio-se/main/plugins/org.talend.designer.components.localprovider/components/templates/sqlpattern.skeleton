@@ -163,6 +163,11 @@ public class CLASS {
                                             if (paramName.equals("CID")) {
                                                 realValue = cid;
                                             } else {
+                                                // A parameter missing from the component is reported (previously: an
+                                                // empty value, and the job did not compile).
+                                                if (!parameterExists(node, paramName)) {
+                                                    return parameterExceptionCode(node, paramName);
+                                                }
                                                 realValue = ElementParameterParser.getValue(node, "__" + paramName + "__"); // get
                                             }
                                         }
@@ -295,7 +300,12 @@ public class CLASS {
 
                                                     if (flag) {
                                                         realValue = paramName + "_" + cid;
+                                                    } else if (paramName.equals("CID")) {
+                                                        realValue = "\"" + cid + "\"";
                                                     } else {
+                                                        if (!parameterExists(node, paramName)) {
+                                                            return parameterExceptionCode(node, paramName);
+                                                        }
                                                         // get the param value
                                                         realValue = ElementParameterParser
                                                                 .getValue(node, "__" + paramName + "__");
@@ -439,14 +449,7 @@ public class CLASS {
                                     sqlSentence = sqlSentence.substring(0, sqlSentence.length() - 2);
                                     sqlSentence += "\"";
                                 }
-                                codeStringBuilder.append("String tempSQLSentence_").append(cid).append("_").append(sql_id).append("_").append(i).append(" = ").append(sqlSentence).append(";\n");
-                                codeStringBuilder.append("globalMap.put(\"").append(cid).append("_QUERY\", tempSQLSentence_").append(cid).append("_").append(sql_id).append("_").append(i).append(");\n");
-                                //fix bug 22221,if use hive DB,change addBatch() method to execute().
-                                if(useBatch){
-									codeStringBuilder.append("stmt_").append(cid).append(".addBatch(tempSQLSentence_").append(cid).append("_").append(sql_id).append("_").append(i).append(");\n");
-				                }else{
-									codeStringBuilder.append("stmt_").append(cid).append(".execute(tempSQLSentence_").append(cid).append("_").append(sql_id).append("_").append(i).append(");\n");
-								}
+                                codeStringBuilder.append(statementCode(cid, "tempSQLSentence_" + cid + "_" + sql_id + "_" + i, sqlSentence, useBatch));
                                 sqlQueryBuilder.delete(0, sqlQueryBuilder.length()).append("\"");
                             } else {
                                 sqlQueryBuilder.append(" ");
@@ -454,18 +457,81 @@ public class CLASS {
                             line = null;
                         }
                     } while (true);
+                    // The text after the last ";" is a statement too (previously: lost without a message).
+                    String rest = sqlQueryBuilder.substring(1).trim();
+                    if (rest.length() > 0) {
+                        codeStringBuilder.append(statementCode(cid, "tempSQLSentence_" + cid + "_" + sql_id + "_end", "\"" + rest + "\"", useBatch));
+                    }
+                    // Each template runs in its own block: two templates may declare the same variables
+                    // (previously: "variable ... is already defined", the job did not compile).
                     //fix bug 22221,if use hive DB,do not use clearBatch() and executeBatch(),because the hive jar doesn't support these methods.
                     if(useBatch){
-						resultBuilder.append("//execute sqlPattern: ").append(key).append("\nstmt_").append(cid).append(".clearBatch();\n");
-					    resultBuilder.append(codeStringBuilder.toString()).append("\nstmt_").append(cid).append(".executeBatch();\n");
+						resultBuilder.append("//execute sqlPattern: ").append(key).append("\n{\nstmt_").append(cid).append(".clearBatch();\n");
+					    resultBuilder.append(codeStringBuilder.toString()).append("\n").append(executeBatchCode(cid)).append("}\n");
 				    }else{
-						resultBuilder.append(codeStringBuilder.toString());
+						resultBuilder.append("{\n").append(codeStringBuilder.toString()).append("}\n");
 				    }
                 }
             }
         }
+        // NB_LINE: rows changed by all the statements (previously: never set).
+        // Only the data statements count: some drivers (SQLite) give a DDL statement the count of the previous one.
+        resultBuilder.insert(0, "int nb_line_sqlpattern_" + cid + " = 0;\njava.util.List<Boolean> dml_sqlpattern_" + cid
+                + " = new java.util.ArrayList<Boolean>();\n");
+        resultBuilder.append("globalMap.put(\"").append(cid).append("_NB_LINE\", nb_line_sqlpattern_").append(cid).append(");\n");
         return resultBuilder.toString();
 
+    }
+
+    /** Runs the batch of the template and adds the update counts of its data statements to NB_LINE. */
+    private String executeBatchCode(String cid) {
+        return "{\nint[] counts_" + cid + " = stmt_" + cid + ".executeBatch();\nfor (int i_" + cid + " = 0; i_" + cid + " < counts_" + cid
+                + ".length; i_" + cid + "++) {\nif (counts_" + cid + "[i_" + cid + "] > 0 && (i_" + cid + " >= dml_sqlpattern_" + cid
+                + ".size() || dml_sqlpattern_" + cid + ".get(i_" + cid + "))) {\nnb_line_sqlpattern_" + cid + " += counts_" + cid + "[i_"
+                + cid + "];\n}\n}\ndml_sqlpattern_" + cid + ".clear();\nstmt_" + cid + ".clearBatch();\n}\n";
+    }
+
+    /** Code that records whether the statement in {@code variable} changes rows (INSERT, UPDATE, DELETE, MERGE…). */
+    private String dmlCode(String cid, String variable) {
+        String head = "head_" + cid;
+        return "{\nString " + head + " = " + variable + ".trim().toUpperCase();\ndml_sqlpattern_" + cid + ".add(" + head
+                + ".startsWith(\"INSERT\") || " + head + ".startsWith(\"UPDATE\") || " + head + ".startsWith(\"DELETE\") || " + head
+                + ".startsWith(\"MERGE\") || " + head + ".startsWith(\"REPLACE\") || " + head + ".startsWith(\"UPSERT\"));\n}\n";
+    }
+
+    /**
+     * Code of one statement. A COMMIT or ROLLBACK statement is done by the JDBC connection when it is not in auto-commit
+     * (previously: the SQL statement, which some drivers do not follow: SQLite went on in auto-commit).
+     */
+    private String statementCode(String cid, String variable, String sqlSentence, boolean useBatch) {
+        StringBuilder code = new StringBuilder();
+        code.append("String ").append(variable).append(" = ").append(sqlSentence).append(";\n");
+        code.append("globalMap.put(\"").append(cid).append("_QUERY\", ").append(variable).append(");\n");
+        String statement = sqlSentence.trim();
+        if (statement.startsWith("\"") && statement.endsWith("\"") && statement.length() >= 2) {
+            statement = statement.substring(1, statement.length() - 1).trim();
+            if (statement.endsWith(";")) {
+                statement = statement.substring(0, statement.length() - 1).trim();
+            }
+        } else {
+            statement = "";
+        }
+        boolean commit = statement.equalsIgnoreCase("COMMIT");
+        boolean rollback = statement.equalsIgnoreCase("ROLLBACK");
+        if (useBatch && (commit || rollback)) {
+            code.append(executeBatchCode(cid));
+            code.append("if (conn_").append(cid).append(".getAutoCommit()) {\nstmt_").append(cid).append(".execute(").append(variable)
+                    .append(");\n} else {\nconn_").append(cid).append(commit ? ".commit();\n}\n" : ".rollback();\n}\n");
+        } else if (useBatch) {
+            //fix bug 22221,if use hive DB,change addBatch() method to execute().
+            code.append(dmlCode(cid, variable));
+            code.append("stmt_").append(cid).append(".addBatch(").append(variable).append(");\n");
+        } else {
+            code.append("if (!stmt_").append(cid).append(".execute(").append(variable).append(") && stmt_").append(cid)
+                    .append(".getUpdateCount() > 0) {\nnb_line_sqlpattern_").append(cid).append(" += stmt_").append(cid)
+                    .append(".getUpdateCount();\n}\n");
+        }
+        return code.toString();
     }
 
     private String extractTableValue(INode node, String param) {
@@ -506,6 +572,16 @@ public class CLASS {
                 }
             }
 
+        } else {
+            // An empty table declares empty arrays (previously: none, and the job did not compile).
+            org.talend.core.model.process.IElementParameter parameter = node.getElementParameter(param);
+            String[] keys = parameter == null ? null : parameter.getListItemsDisplayCodeName();
+            if (keys != null) {
+                for (String key : keys) {
+                    resultBuilder.append("String[] ").append(param).append("_").append(key).append("_").append(cid).append(
+                            " = new String[0];\n");
+                }
+            }
         }
 
         return resultBuilder.toString();
@@ -600,16 +676,27 @@ public class CLASS {
         return columnList;
     }
 
+    // The error stops the component (previously: printed, nothing was run and the job ended with code 0).
     private String sqlPatternExceptionCode(INode node, String param, boolean isSchema) {
         if (isSchema) {
-            return "if(true){\ntry{\nthrow new Exception(\"Error! Schema with name '" + param + "' doesn't exist in component "
+            return "if(true){\nthrow new Exception(\"Error! Schema with name '" + param + "' doesn't exist in component "
                     + node.getComponent().getName() + ". Maybe you are using a sqlpattern that isn't applicable in "
-                    + node.getUniqueName() + ", or maybe you didn't specify the required schema in the component.\");\n}catch(Exception e){\ne.printStackTrace();}\n}";
+                    + node.getUniqueName() + ", or maybe you didn't specify the required schema in the component.\");\n}\n";
         } else {
-            return "if(true){\ntry{\nthrow new Exception(\"Error! TABLE parameter '__" + param + "__' doesn't exist in component "
+            return "if(true){\nthrow new Exception(\"Error! TABLE parameter '__" + param + "__' doesn't exist in component "
                     + node.getComponent().getName() + ". Maybe you are using a sqlpattern that isn't applicable in "
-                    + node.getUniqueName() + ".\");\n}catch(Exception e){\ne.printStackTrace();}\n}";
+                    + node.getUniqueName() + ".\");\n}\n";
         }
+    }
+
+    private String parameterExceptionCode(INode node, String param) {
+        return "if(true){\nthrow new Exception(\"Error! Parameter '__" + param + "__' doesn't exist in component "
+                + node.getComponent().getName() + ". Maybe you are using a sqlpattern that isn't applicable in "
+                + node.getUniqueName() + ".\");\n}\n";
+    }
+
+    private boolean parameterExists(INode node, String param) {
+        return node.getElementParameter(param) != null;
     }
 
     private boolean tableParameterExists(INode node, String param) {

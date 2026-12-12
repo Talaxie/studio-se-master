@@ -258,6 +258,14 @@ if(columnList != null && columnList.size() > 0) {
     for(Column colStmt:stmtStructure){
         if(!colStmt.isReplaced()&&!colStmt.isAddCol() && !colStmt.isDynamic()){
             colStruct.add(colStmt);
+        } else if(colStmt.isReplaced()) {
+            // Colonne remplacée par une expression qui contient « ? » : la valeur du flux y est liée,
+            // comme dans tPostgresqlOutput (sinon NULL à l'insertion, paramètres décalés à la mise à jour).
+            for(Column replacement : colStmt.getReplacement()) {
+                if(replacement.getSqlStmt() != null && replacement.getSqlStmt().contains("?")) {
+                    colStruct.add(colStmt);
+                }
+            }
         }
     }
 
@@ -374,7 +382,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                                    <%
                                } else {
                                    dbLog.logPrintedException("e.getMessage()");%>
-                                   System.err.print(e.getMessage());
+                                   System.err.println(e.getMessage());
                                    <%
                                }
                            }
@@ -518,7 +526,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                                     <%
                                 } else {
                                     dbLog.logPrintedException("e.getMessage()");%>
-                                    System.err.print(e.getMessage());
+                                    System.err.println(e.getMessage());
                                     <%
                                 }
                             }
@@ -684,7 +692,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                         } else {
                             %>
                             <%dbLog.logPrintedException("e.getMessage()");%>
-                            System.err.print(e.getMessage());
+                            System.err.println(e.getMessage());
                             <%
                         }
                     }
@@ -759,7 +767,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                         } else {
                             %>
                             <%dbLog.logPrintedException("e.getMessage()");%>
-                            System.err.print(e.getMessage());
+                            System.err.println(e.getMessage());
                             <%
                         }
                     }
@@ -888,13 +896,15 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                     } else {
                         %>
                         <%dbLog.logPrintedException("e.getMessage()");%>
-                        System.err.print(e.getMessage());
+                        System.err.println(e.getMessage());
                         <%
                     }
                 }
                 %>
             }
-            if(updateFlag_<%=cid%> == 0) {
+            if(whetherReject_<%=cid%>) {
+                nb_line_<%=cid%>++;
+            } else if(updateFlag_<%=cid%> == 0) {
             	<%
             	if(isEnableDebug) {
             	%>
@@ -968,7 +978,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                         } else {
                             %>
                             <%dbLog.logPrintedException("e.getMessage()");%>
-                            System.err.print(e.getMessage());
+                            System.err.println(e.getMessage());
                             <%
                         }
                     }
@@ -1070,7 +1080,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                               } else {
                                   %>
                                   <%dbLog.logPrintedException("e.getMessage()");%>
-                                  System.err.print(e.getMessage());
+                                  System.err.println(e.getMessage());
                                   <%
                               }
                           }
@@ -1119,7 +1129,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                         for(int countEach_<%=cid%>: status_<%=cid%>) {
                             countSum_<%=cid%> += (countEach_<%=cid%> < 0 ? 0 : countEach_<%=cid%>);
                         }
-                    }catch (java.sql.BatchUpdateException e){
+                    }catch (java.sql.SQLException e){
 globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                         <%if(("true").equals(dieOnError)) {
                         %>
@@ -1127,7 +1137,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                         <%
                         }else {
                         %>
-                        for(int countEach_<%=cid%>: e.getUpdateCounts()) {
+                        for(int countEach_<%=cid%>: (e instanceof java.sql.BatchUpdateException ? ((java.sql.BatchUpdateException) e).getUpdateCounts() : new int[0])) {
                             countSum_<%=cid%> += (countEach_<%=cid%> < 0 ? 0 : countEach_<%=cid%>);
                         }
                         <%dbLog.logPrintedException("e.getMessage()");%>
@@ -1193,7 +1203,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
 	                    }%>
 	                    batchSizeCounter_<%=cid%> = 0;
                     }
-                }catch (java.sql.BatchUpdateException e){
+                }catch (java.sql.SQLException e){
 globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                     <%if(("true").equals(dieOnError)) {
                     %>
@@ -1202,7 +1212,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                     }else {
                     %>
                         int countSum_<%=cid%> = 0;
-                        for(int countEach_<%=cid%>: e.getUpdateCounts()) {
+                        for(int countEach_<%=cid%>: (e instanceof java.sql.BatchUpdateException ? ((java.sql.BatchUpdateException) e).getUpdateCounts() : new int[0])) {
                             countSum_<%=cid%> += (countEach_<%=cid%> < 0 ? 0 : countEach_<%=cid%>);
                         }
                         rowsToCommitCount_<%=cid%> += countSum_<%=cid%>;

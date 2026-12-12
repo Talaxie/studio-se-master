@@ -124,7 +124,7 @@ if(("true").equals(useExistingConn)) {
     %>
     	<%dbLog.conn().logJDBCDriver(dbLog.str(javaDbDriver));%>
     java.lang.Class.forName("<%=javaDbDriver %>");
-    String url_<%=cid %> = "jdbc:sqlite:"+ "/" + <%=dbname%>;
+    String url_<%=cid %> = "jdbc:sqlite:" + <%=dbname%>;
     	<%dbLog.conn().connTry(dbLog.var("url"), null);%>
     conn_<%=cid%> = java.sql.DriverManager.getConnection(url_<%=cid %>);
         <%dbLog.conn().connDone(dbLog.var("url"));%>
@@ -155,6 +155,17 @@ if(!isDynamic) {
     StringBuilder updateSetStmt = actionSQLMap.get(UPDATE_SET_STMT);
     StringBuilder updateWhereStmt = actionSQLMap.get(UPDATE_WHERE_STMT);
     StringBuilder deleteWhereStmt = actionSQLMap.get(DELETE_WHERE_STMT);
+    if(updateSetStmt != null && updateSetStmt.length() == 0) {
+        // Toutes les colonnes sont des clés : rien à modifier. « clé = clé » garde l'UPDATE valide
+        // (sinon « near "WHERE": syntax error ») ; la ligne trouvée compte comme mise à jour.
+        for(Column keyColumn : stmtStructure) {
+            if(keyColumn.isUpdateKey() && !keyColumn.isDynamic()) {
+                String keyName = getManager(dbmsId, cid).getLProtectedChar(keyColumn.getColumnName()) + keyColumn.getColumnName() + getManager(dbmsId, cid).getRProtectedChar(keyColumn.getColumnName());
+                updateSetStmt.append(keyName + " = " + keyName);
+                break;
+            }
+        }
+    }
 
 	if(("INSERT").equals(dataAction)) {
 	    %>

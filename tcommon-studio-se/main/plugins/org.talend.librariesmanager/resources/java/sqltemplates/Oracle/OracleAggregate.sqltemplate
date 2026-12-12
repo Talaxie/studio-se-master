@@ -2,6 +2,7 @@
 	EXTRACT(__GROUPBY__);
 	EXTRACT(__OPERATION__);
 	String operation = "";
+	String distinct = "";
 	boolean flag=false;
 	for(int i=0; i < __OPERATION_INPUT_COLUMN__.length; i++){
 	 if(flag){
@@ -11,13 +12,24 @@
 	 }
 	 if (__OPERATION_FUNCTION__[i]!= null && __OPERATION_FUNCTION__[i].indexOf("@COLUMN") != -1) {
 		operation += __OPERATION_FUNCTION__[i].replaceAll("@COLUMN", __OPERATION_INPUT_COLUMN__[i]);
-	} else {
+	 } else if ("distinct".equalsIgnoreCase(__OPERATION_FUNCTION__[i])) {
+		distinct = "DISTINCT ";
+		operation += __OPERATION_INPUT_COLUMN__[i];
+	 } else {
 	 	operation += (__OPERATION_FUNCTION__[i] + "(" + __OPERATION_INPUT_COLUMN__[i] + ")");
+	 }
 	}
+	String outputColumns = StringUtils.list(__OPERATION_OUTPUT_COLUMN__, ",");
+	if (__GROUPBY_OUTPUT_COLUMN__.length > 0) {
+		outputColumns += (outputColumns.length() > 0 ? " , " : "") + StringUtils.list(__GROUPBY_OUTPUT_COLUMN__, ",");
 	}
-	
+	String selectColumns = operation;
+	String groupByClause = "";
+	if (__GROUPBY_INPUT_COLUMN__.length > 0) {
+		selectColumns += (selectColumns.length() > 0 ? ", " : "") + StringUtils.list(__GROUPBY_INPUT_COLUMN__, ",");
+		groupByClause = " GROUP BY " + StringUtils.list(__GROUPBY_INPUT_COLUMN__, ",", "", "");
+	}
 %>
 
-INSERT INTO <%= __DATABASE_NAME__ %>.<%=__TABLE_NAME_TARGET__%> (<%=StringUtils.list(__OPERATION_OUTPUT_COLUMN__, ",")%> , <%= StringUtils.list(__GROUPBY_OUTPUT_COLUMN__, ",") %> )
-SELECT <%= operation %>, <%= StringUtils.list(__GROUPBY_INPUT_COLUMN__, ",") %> FROM <%= __DATABASE_NAME__ %>.<%= __TABLE_NAME__ %>
-GROUP BY <%=StringUtils.list(__GROUPBY_INPUT_COLUMN__, ",", "", "") %>;
+INSERT INTO <%= __DATABASE_NAME__ %>.<%=__TABLE_NAME_TARGET__%> (<%=outputColumns%>)
+SELECT <%=distinct%><%=selectColumns%> FROM <%= __DATABASE_NAME__ %>.<%= __TABLE_NAME__ %><%=groupByClause%>;

@@ -516,10 +516,11 @@
 		}
 		
 		public String run(SQL sql) throws java.lang.Exception {
+			// Errors are reported (previously: an empty query was run, NB_LINE 0, no message).
 			if (this.previous() == null)
-				return "";
+				throw new java.lang.Exception(getNodeName() + " must have an input connection.");
 			else if (columns == null || columns.size() == 0)
-				return "";
+				throw new java.lang.Exception(getNodeName() + " must have a schema.");
 			else {
 				addColumnsToSQL(sql);
 				return "INSERT INTO " + getTable() + " (" + getColumnList(", ") + ") " + previous().run(sql);
@@ -561,8 +562,14 @@
 					String operator = cond.get("OPERATOR").toString();
 					String value = cond.get("RVALUE").toString();
 					String negate = cond.get("NEGATE").toString();
-					if (column != null && value != null && !value.equals("")) {
-						String tmp = String.format(" (%1s %2s \" + %3s + \") ", column, operator, value);
+					// An empty value or "" is ignored; NOT_IN and EXIST_IN are translated to SQL (EXIST_IN: EXISTS on
+					// the subquery given as value, the column is not used).
+					if (column != null && value != null && !value.trim().equals("") && !value.trim().equals("\"\"")) {
+						String tmp;
+						if ("EXIST_IN".equals(operator))
+							tmp = String.format(" (EXISTS \" + %1s + \") ", value);
+						else
+							tmp = String.format(" (%1s %2s \" + %3s + \") ", column, "NOT_IN".equals(operator) ? "NOT IN" : operator, value);
 						if (negate.equals("true"))
 							tmp = " (NOT" + tmp + ") ";
 						if (firstCondFlag)
@@ -573,7 +580,8 @@
 					}
 				}
 			}
-			if (hasAdvancedConditions) {
+			// An empty advanced condition is ignored (previously: "AND ()").
+			if (hasAdvancedConditions && advancedCondition != null && !advancedCondition.trim().equals("") && !advancedCondition.trim().equals("\"\"")) {
 				if (firstCondFlag)
 					ret += " (\" + " + advancedCondition + " + \") ";
 				else
@@ -585,12 +593,18 @@
 		public String run(SQL sql) throws java.lang.Exception {
 			if (this.previous() == null)
 				throw new java.lang.Exception("ELTFilter must have an input connection.");
-			else if (columns == null || columns.size() == 0)
-				return "";
-			else {
-				
-				return previous().run(sql) + " WHERE " + getCondition();
-			}
+			// An empty schema no longer drops the query; no condition, no WHERE; a second Filter adds its
+			// conditions with AND; a Filter after the Aggregate is refused (previously: invalid SQL).
+			String query = previous().run(sql);
+			if (sql.getHasProperty("clause", "GROUP BY") != null)
+				throw new java.lang.Exception(getNodeName() + " must be placed before the tCombinedSQLAggregate of the chain.");
+			String condition = getCondition();
+			if (condition.trim().equals(""))
+				return query;
+			if (sql.getHasProperty("clause", "WHERE") != null)
+				return query + " AND (" + condition + ")";
+			sql.createPropertyElement(sql.has, "clause", "WHERE");
+			return query + " WHERE (" + condition + ")";
 		}
 	}
 	
@@ -655,7 +669,7 @@
 		 * @param sql all the operations configred in this component will be added to this object in the column list section.
 		 * @return returns true if everything is good; otherwise returns false if there are problems.
 		 */
-		protected boolean setOperations(SQL sql) {
+		protected boolean setOperations(SQL sql) throws java.lang.Exception {
 			List<Map<String,Object>> operations = (List<Map<String,Object>>)getParameterByName("OPERATION").getValue();
 			Boolean hasOperations = operations.size() > 0 ? true : false;
 			if (hasOperations) {
@@ -663,7 +677,10 @@
 					String inputColumn = translatetoString("OPERATION",operation,"INPUT_COLUMN");
 					String outputColumn = translatetoString("OPERATION",operation,"OUTPUT_COLUMN");
 					String function = translatetoString("OPERATION",operation,"FUNCTION");
-					
+					// FIRST and LAST do not exist in SQL (previously: database error at run time).
+					if ("first".equalsIgnoreCase(function) || "last".equalsIgnoreCase(function))
+						throw new java.lang.Exception("Function " + function + " of " + getNodeName() + " does not exist in SQL: use min or max.");
+
 					HashMap<String,String> property = sql.getNeedsProperty("column", outputColumn);
 					if (property != null) {
 						//sql.setPropertyValue(sql.needs, "column", outputColumn, "function", function);
@@ -673,9 +690,8 @@
 						sql.setPropertyValue(sql.needs, "column", outputColumn, "physical-name", inputColumn);
 						sql.setPropertyValue(sql.needs, "column", outputColumn, "function", function);
 					}
-					else {
-						return false;
-					}
+					// An operation whose output column is no longer in the schema is skipped alone (previously:
+					// all the following ones too).
 				}
 				return true;
 			}
@@ -687,13 +703,16 @@
 		public String run(SQL sql) throws java.lang.Exception {
 			if (this.previous() == null)
 				throw new java.lang.Exception("ELTAggregate must have an input connection.");
-			else if (columns == null || columns.size() == 0)
-				return "";
-			else {
-				setOperations(sql);
-				setGroupBy(sql);
-				return previous().run(sql) + " GROUP BY " + getGroupBy();
-			}
+			// An empty schema no longer drops the query; no grouping, no "GROUP BY null"; only one
+			// Aggregate per chain (previously: invalid SQL).
+			setOperations(sql);
+			setGroupBy(sql);
+			String query = previous().run(sql);
+			if (sql.getHasProperty("clause", "GROUP BY") != null)
+				throw new java.lang.Exception(getNodeName() + ": a Combined SQL chain can have only one tCombinedSQLAggregate.");
+			sql.createPropertyElement(sql.has, "clause", "GROUP BY");
+			String groupBy = getGroupBy();
+			return groupBy == null ? query : query + " GROUP BY " + groupBy;
 		}
 	}
 	
@@ -836,13 +855,21 @@
 				String columnAlias = e.get("alias-name");
 				if (isSchemaColumn(physicalName) || isAdditionalColumn(physicalName)) {
 					String tmp;
+					// The expression of an additional column is SQL, not a name (previously: quoted with the
+					// identifier quotes of the database, "now()").
 					if (isAdditionalColumn(physicalName))
-						tmp = getLProtectedChar() + "\" + " + getAdditionalColumnSQL(physicalName) + " + \"" + getRProtectedChar();
+						tmp = "\" + " + getAdditionalColumnSQL(physicalName) + " + \"";
 					else
 						tmp = getLProtectedChar() +physicalName+getRProtectedChar();
 					if (tableAlias != null)
 						tmp = tableAlias + "." + tmp;
-					if (function != null)
+					// "count(distinct @COLUMN)" receives the column; "distinct" applies to the whole select list
+					// (SELECT DISTINCT), the only valid form outside the first column.
+					if (function != null && function.contains("@COLUMN"))
+						tmp = function.replace("@COLUMN", tmp);
+					else if ("distinct".equalsIgnoreCase(function))
+						sql.createPropertyElement(sql.has, "clause", "DISTINCT");
+					else if (function != null)
 						tmp = function + "(" + tmp + ")";
 					if (columnAlias != null) {
 						tmp = tmp + " AS " + columnAlias;
@@ -940,9 +967,10 @@
 		
 		public String run(SQL sql) throws java.lang.Exception {
 			if (columns == null || columns.size() == 0)
-				throw new java.lang.Exception("tELTPlusInput must have an shcema.");
+				throw new java.lang.Exception(getNodeName() + " must have a schema.");
 			else {
-				return "SELECT " + getSelectColumns(sql) + " FROM " + getTable();
+				String selectColumns = getSelectColumns(sql);
+				return "SELECT " + (sql.getHasProperty("clause", "DISTINCT") != null ? "DISTINCT " : "") + selectColumns + " FROM " + getTable();
 			}
 		}
 	}
@@ -1028,12 +1056,26 @@
 	String sql = null;
 	String err = null;
 	SQL sqlObject = new SQL();
+	// Names of the chain components, which also get QUERY, NB_LINE and ERROR_MESSAGE (previously:
+	// only the first one, whose name the tELTNode takes).
+	List<String> chainNames = new ArrayList<String>();
+	for (ELTNode n = tail; n != null; n = n.mainInputNode) {
+		if (!n.getNodeName().equals(cid))
+			chainNames.add(0, n.getNodeName());
+	}
 	try {
+		// A chain without tCombinedSQLOutput is reported (previously: query without connection, NullPointerException).
+		if (!(tail instanceof ELTNodeInsert))
+			throw new java.lang.Exception("The Combined SQL chain of " + cid + " must end with a tCombinedSQLOutput.");
+		if (conn == null || conn.equals("conn_") || conn.equals("conn_null"))
+			throw new java.lang.Exception(tail.getNodeName() + ": no connection is selected.");
 		sql = tail.run(sqlObject);
 	} catch (java.lang.Exception e) {
-		err = e.getMessage() + " ";
-		e.printStackTrace();
+		// The message is given by the job; no stack trace on the generator error output anymore.
+		err = e.getMessage();
 	}
+	if (err != null)
+		err = err.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", " ").replace("\n", " ");
 	
 	boolean debug = false;
 	
@@ -1051,13 +1093,40 @@
 	<% if (sql != null) { %>
 	java.sql.Connection conn_<%=cid%> = null;
 	conn_<%=cid%> = (java.sql.Connection)globalMap.get("<%=conn%>");
-	java.sql.Statement stmt_<%=cid%> = conn_<%=cid%>.createStatement();
+	if (conn_<%=cid%> == null) {
+		throw new java.lang.Exception("<%=cid%>: the connection <%=conn.substring("conn_".length())%> of the tCombinedSQLOutput is not open.");
+	}
 	String sql_<%=cid%> = null;
 	sql_<%=cid%> = "<%=sql%>";
-	int ret_<%=cid%> = stmt_<%=cid%>.executeUpdate(sql_<%=cid%>);
 	globalMap.put("<%=cid%>_QUERY", sql_<%=cid%>);
+	<% for (String name : chainNames) { %>
+	globalMap.put("<%=name%>_QUERY", sql_<%=cid%>);
+	<% } %>
+	int ret_<%=cid%> = 0;
+	java.sql.Statement stmt_<%=cid%> = conn_<%=cid%>.createStatement();
+	try {
+		ret_<%=cid%> = stmt_<%=cid%>.executeUpdate(sql_<%=cid%>);
+	} catch (java.sql.SQLException e_<%=cid%>) {
+		globalMap.put("<%=cid%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+		<% for (String name : chainNames) { %>
+		globalMap.put("<%=name%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+		<% } %>
+		throw e_<%=cid%>;
+	} finally {
+		stmt_<%=cid%>.close();
+	}
 	globalMap.put("<%=cid%>_NB_LINE", ret_<%=cid%>);
+	<% for (String name : chainNames) { %>
+	globalMap.put("<%=name%>_NB_LINE", ret_<%=cid%>);
+	<% } %>
 	<% } else { %>
 	globalMap.put("<%=cid%>_ERROR_MESSAGE","<%=err%>");
-	throw new java.lang.Exception("<%=err%>");
+	<% for (String name : chainNames) { %>
+	globalMap.put("<%=name%>_ERROR_MESSAGE","<%=err%>");
+	<% } %>
+	<%-- "if (true)" keeps the following code reachable (previously: "unreachable statement", the job did
+	not compile and the message was only visible in the generated code). --%>
+	if (true) {
+		throw new java.lang.Exception("<%=err%>");
+	}
 	<% } %>

@@ -38,7 +38,6 @@ import org.talend.core.model.process.ILookupMode;
 import org.talend.core.model.process.IMatchingMode;
 import org.talend.core.model.process.Problem;
 import org.talend.core.model.process.node.MapperExternalNode;
-import org.talend.core.model.utils.TalendTextUtils;
 import org.talend.designer.components.lookup.common.ICommonLookup.MATCHING_MODE;
 import org.talend.designer.core.model.utils.emf.talendfile.AbstractExternalData;
 import org.talend.designer.xmlmap.generation.GenerationManager;
@@ -268,8 +267,9 @@ public class XmlMapComponent extends MapperExternalNode implements IHashableInpu
                     tempFolder = (String) tempFolderElem.getValue();
                 }
                 if (("").equals(tempFolder)) {
-                    tempFolder = (String) this.getProcess().getElementParameter("COMP_DEFAULT_FILE_DIR").getValue() + "/temp"; //$NON-NLS-1$ //$NON-NLS-2$
-                    tempFolder = TalendTextUtils.addQuotes(tempFolder);
+                    // Resolved when the job runs, not when it is built: a literal path here would be the
+                    // workspace of the Studio that built the job, which the execution server may not be allowed to write to.
+                    tempFolder = "System.getProperty(\"java.io.tmpdir\")"; //$NON-NLS-1$
                 }
 
                 IElementParameter rowsBufferSizeElem = getElementParameter("ROWS_BUFFER_SIZE"); //$NON-NLS-1$
