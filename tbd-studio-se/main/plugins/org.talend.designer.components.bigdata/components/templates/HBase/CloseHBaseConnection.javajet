@@ -13,15 +13,18 @@ if((isCustom && isHadoop2) || (!isCustom && hbaseDistrib != null && hbaseDistrib
 %>
         org.apache.hadoop.hbase.client.HConnection hConnection_<%=cid%> = org.apache.hadoop.hbase.client.HConnectionManager.getConnection(conn_<%=cid%>);
 <% 
-    } else {
-%>        
-        org.apache.hadoop.hbase.client.Connection hConnection_<%=cid%> = org.apache.hadoop.hbase.client.ConnectionFactory.createConnection(conn_<%=cid%>);
-<% 
     }
+    // Talaxie: with the HBase 2 API, nothing is cached per configuration: the connection stored by the
+    // tHBaseConnection is closed by the tHBaseClose itself (previously: a new connection was created here
+    // just to close it, which waits for ZooKeeper when the cluster cannot be reached).
+    if (!isHBase2x) {
 %>        
         if ((hConnection_<%=cid%> != null) && (!hConnection_<%=cid%>.isClosed())) {
             hConnection_<%=cid%>.close();
         }
+<% 
+    }
+%>
 <%} else {%>
 		org.apache.hadoop.hbase.client.HConnectionManager.deleteConnection(conn_<%=cid%>,true);
 <%}%>

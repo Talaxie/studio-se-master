@@ -252,13 +252,12 @@ imports="
 
 					// Add HADOOP_CONF_DIR to the classpath if it's present
 					String hadoopConfDir_<%=cid%> = System.getenv("HADOOP_CONF_DIR");
-					if(hadoopConfDir_<%=cid%> != null){
-						java.net.URLClassLoader sysloader = (java.net.URLClassLoader) ClassLoader.getSystemClassLoader();
-						java.lang.reflect.Method method = java.net.URLClassLoader.class.getDeclaredMethod("addURL", new Class[] { java.net.URL.class });
-						method.setAccessible(true);
-						method.invoke(sysloader,new Object[] { new java.io.File(hadoopConfDir_<%=cid%>).toURI().toURL() });
-					}
 					org.apache.hadoop.conf.Configuration conf_<%=cid%> = new org.apache.hadoop.conf.Configuration();
+					if(hadoopConfDir_<%=cid%> != null){
+						// Talaxie: the configuration reads its resources through its own class loader (previously: the
+						// system class loader cast to URLClassLoader, a ClassCastException since Java 9).
+						conf_<%=cid%>.setClassLoader(new java.net.URLClassLoader(new java.net.URL[] { new java.io.File(hadoopConfDir_<%=cid%>).toURI().toURL() }, conf_<%=cid%>.getClassLoader()));
+					}
 
 					// Adding any talend-site.xml files on the classpath
 					conf_<%=cid%>.addResource("talend-site.xml");

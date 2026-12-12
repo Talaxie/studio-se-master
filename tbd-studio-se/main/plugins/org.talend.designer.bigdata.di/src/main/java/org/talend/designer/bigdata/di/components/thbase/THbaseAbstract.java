@@ -121,6 +121,14 @@ public abstract class THbaseAbstract implements DesignerDIComponent.BigDataDICom
     }
 
     public String getExistingConnection() {
+        // Talaxie: with the Universal distribution (SPARK), a component with its own connection takes its Hadoop
+        // configuration from its tHDFSConnection (HADOOP_CONNECTION); previously __CONNECTION__, empty here.
+        if (!useExistingConnection() && "SPARK".equals(getDistribution())) {
+            String hadoopConnection = BigDataDIComponent.getParameter(node(), "__HADOOP_CONNECTION__", "");
+            if (!hadoopConnection.isEmpty()) {
+                return hadoopConnection;
+            }
+        }
         return BigDataDIComponent.getParameter(node(), "__CONNECTION__", "");
     }
 
