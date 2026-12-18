@@ -45,6 +45,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.m2e.core.MavenPlugin;
 import org.talend.commons.exception.ExceptionHandler;
+import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.core.GlobalServiceRegister;
 import org.talend.core.model.properties.Property;
 import org.talend.core.model.properties.RoutineItem;
@@ -65,6 +66,7 @@ import org.talend.designer.maven.launch.MavenPomCommandLauncher;
 import org.talend.designer.maven.model.TalendMavenConstants;
 import org.talend.designer.maven.tools.creator.CreateMavenBeansJarPom;
 import org.talend.designer.maven.tools.creator.CreateMavenRoutinesJarPom;
+import org.talend.designer.maven.utils.MavenProjectUtils;
 import org.talend.designer.maven.utils.PomIdsHelper;
 import org.talend.designer.maven.utils.PomUtil;
 import org.talend.designer.runprocess.IRunProcessService;
@@ -102,7 +104,14 @@ public class CodesJarM2CacheManager {
             }
             DateFormat format = ResourceHelper.dateFormat();
             Properties cache = new Properties();
-            cache.load(new FileInputStream(cacheFile));
+            try (FileInputStream in = new FileInputStream(cacheFile)) {
+                cache.load(in);
+            }
+            if (info.getType() == ERepositoryObjectType.ROUTINESJAR
+                    && !JavaUtils.getRoutinesJavaVersion(info.getProjectTechName())
+                            .equals(cache.getProperty(JavaUtils.ROUTINES_JAVA_VERSION_KEY))) {
+                return true;
+            }
             String currentTime = info.getModifiedDate();
             String cachedTime = cache.getProperty(KEY_MODIFIED_DATE);
             // check codesjar modified date
@@ -170,6 +179,9 @@ public class CodesJarM2CacheManager {
         File cacheFile = getCacheFile(info);
         // update codesjar modified date
         cache.setProperty(KEY_MODIFIED_DATE, info.getModifiedDate());
+        if (info.getType() == ERepositoryObjectType.ROUTINESJAR) {
+            cache.setProperty(JavaUtils.ROUTINES_JAVA_VERSION_KEY, JavaUtils.getRoutinesJavaVersion(info.getProjectTechName()));
+        }
         // update dependencies
         List<IMPORTType> imports = info.getImports();
         StringBuilder builder = new StringBuilder();
@@ -303,7 +315,13 @@ public class CodesJarM2CacheManager {
                 toUpdate.forEach(info -> syncSourceCode(info));
             }
 
-            // parallelBuild(monitor, projects);
+            for (CodesJarInfo info : toUpdate) {
+                if (info.getType() == ERepositoryObjectType.ROUTINESJAR) {
+                    ITalendProcessJavaProject project = IRunProcessService.get().getTalendCodesJarJavaProject(info);
+                    MavenProjectUtils.applyRoutinesCompliance(project.getJavaProject(), info.getProjectTechName());
+                    project.buildWholeCodeProject();
+                }
+            }
 
             install(toUpdate, monitor);
 
@@ -379,11 +397,16 @@ public class CodesJarM2CacheManager {
                     PomUtil.cleanLastUpdatedFile(moduleFolder.getParentFile());
                 }
             }
+            boolean buildsRoutines = toUpdate.stream().anyMatch(info -> info.getType() == ERepositoryObjectType.ROUTINESJAR);
             Map<String, Object> argumentsMap = new HashMap<>();
-            argumentsMap.put(TalendProcessArgumentConstant.ARG_PROGRAM_ARGUMENTS,
-                    "-fn -T 1 -f " + BUILD_AGGREGATOR_POM_NAME //$NON-NLS-1$
-                            + " -Dmaven.compiler.failOnError=false"/* + TalendMavenConstants.ARG_MAIN_SKIP */); //$NON-NLS-1$ //$NON-NLS-2$
-            MavenPomCommandLauncher mavenLauncher = new MavenPomCommandLauncher(pomFile, TalendMavenConstants.GOAL_INSTALL);
+            String arguments = (buildsRoutines ? "-fae" : "-fn") + " -T 1 -f " + BUILD_AGGREGATOR_POM_NAME; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            if (!buildsRoutines) {
+                arguments += " -Dmaven.compiler.failOnError=false"; //$NON-NLS-1$
+            }
+            argumentsMap.put(TalendProcessArgumentConstant.ARG_PROGRAM_ARGUMENTS, arguments);
+            String goals = buildsRoutines ? TalendMavenConstants.GOAL_CLEAN + " " + TalendMavenConstants.GOAL_INSTALL //$NON-NLS-1$
+                    : TalendMavenConstants.GOAL_INSTALL;
+            MavenPomCommandLauncher mavenLauncher = new MavenPomCommandLauncher(pomFile, goals);
             mavenLauncher.setArgumentsMap(argumentsMap);
             mavenLauncher.setSkipTests(true);
             mavenLauncher.execute(monitor);

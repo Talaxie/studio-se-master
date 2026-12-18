@@ -14,6 +14,7 @@ package org.talend.repository.preference;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.apache.commons.io.IOUtils;
@@ -27,18 +28,16 @@ import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
 import org.eclipse.swt.graphics.FontData;
-import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.program.Program;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Group;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Link;
-import org.eclipse.ui.views.properties.tabbed.ITabbedPropertyConstants;
 import org.talend.commons.exception.ExceptionHandler;
 import org.talend.commons.ui.runtime.image.EImage;
 import org.talend.commons.ui.runtime.image.ImageProvider;
@@ -46,6 +45,7 @@ import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.core.runtime.CoreRuntimePlugin;
 import org.talend.core.runtime.projectsetting.AbstractProjectSettingPage;
 import org.talend.core.runtime.util.ModuleAccessHelper;
+import org.talend.designer.maven.tools.AggregatorPomsHelper;
 import org.talend.repository.i18n.Messages;
 import org.talend.repository.ui.ERepositoryImages;
 
@@ -58,6 +58,10 @@ public class JavaVersionProjectSettingPage extends AbstractProjectSettingPage {
     private static final Image IMG_WARN = ImageProvider.getImage(EImage.WARNING_SMALL);
 
     private Combo javaVersionCombo;
+
+    private Combo routinesVersionCombo;
+
+    private Label routinesCompatibility;
 
     private String javaVersion;
 
@@ -90,20 +94,7 @@ public class JavaVersionProjectSettingPage extends AbstractProjectSettingPage {
         Composite parent = getFieldEditorParent();
         parent.setLayout(new GridLayout(2, true));
         parent.setLayoutData(new GridData(GridData.FILL_BOTH));
-        Label javaVersionLabel = new Label(parent, SWT.NONE);
-        javaVersionLabel.setText(Messages.getString("JavaVersionProjectSettingPage.versionLabel")); //$NON-NLS-1$
-        GridData labelData = new GridData(GridData.BEGINNING, GridData.CENTER, false, false, 1, 1);
-        javaVersionLabel.setLayoutData(labelData);
-        javaVersionCombo = new Combo(parent, SWT.READ_ONLY);
-        GridData comboData = new GridData(GridData.BEGINNING, GridData.CENTER, false, false, 1, 1);
-        GC gc = new GC(javaVersionCombo);
-        Point labelSize = gc.stringExtent(JavaUtils.DEFAULT_VERSION);
-        gc.dispose();
-        int hint = labelSize.x + (ITabbedPropertyConstants.HSPACE * 14);
-        comboData.widthHint = hint;
-        javaVersionCombo.setLayoutData(comboData);
-        javaVersionCombo.setItems(JavaUtils.AVAILABLE_VERSIONS.toArray(new String[] {}));
-        javaVersionCombo.select(JavaUtils.AVAILABLE_VERSIONS.indexOf(javaVersion));
+        createCompilerSettings(parent);
 
         accessCheckbox = new Button(parent, SWT.CHECK);
         accessCheckbox.setText(Messages.getString("JavaVersionProjectSettingPage.internalAccessLabel")); //$NON-NLS-1$
@@ -157,6 +148,81 @@ public class JavaVersionProjectSettingPage extends AbstractProjectSettingPage {
         accessConfigLabel.setLayoutData(scriptLabelData);
 
         createTabArea(parent);
+    }
+
+    private void createCompilerSettings(Composite parent) {
+        Group jobs = createCompilerGroup(parent, "JavaVersionProjectSettingPage.jobsGroup"); //$NON-NLS-1$
+        javaVersionCombo = createCompilerCombo(jobs, JavaUtils.JOB_JAVA_VERSIONS);
+        javaVersionCombo.select(JavaUtils.JOB_JAVA_VERSIONS.indexOf(javaVersion));
+        if (javaVersionCombo.getSelectionIndex() < 0) {
+            Label legacyTarget = new Label(jobs, SWT.WRAP);
+            legacyTarget.setText(Messages.getString("JavaVersionProjectSettingPage.legacyJobTarget", //$NON-NLS-1$
+                    JavaUtils.getJavaRelease(javaVersion)));
+            GridData legacyData = new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1);
+            legacyData.widthHint = 420;
+            legacyTarget.setLayoutData(legacyData);
+            javaVersionCombo.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> {
+                legacyTarget.setVisible(false);
+                legacyData.exclude = true;
+                jobs.requestLayout();
+            }));
+        }
+
+        Group routines = createCompilerGroup(parent, "JavaVersionProjectSettingPage.routinesGroup"); //$NON-NLS-1$
+        routinesVersionCombo = createCompilerCombo(routines, JavaUtils.AVAILABLE_VERSIONS);
+        routinesVersionCombo.add(Messages.getString("JavaVersionProjectSettingPage.routinesVersionInherit"), 0); //$NON-NLS-1$
+
+        String routinesVersion = getPreferenceStore().getString(JavaUtils.ROUTINES_JAVA_VERSION_KEY);
+        routinesVersionCombo.select(JavaUtils.AVAILABLE_VERSIONS.indexOf(routinesVersion) + 1);
+
+        routinesCompatibility = new Label(routines, SWT.WRAP);
+        GridData compatibilityData = new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1);
+        compatibilityData.widthHint = 420;
+        routinesCompatibility.setLayoutData(compatibilityData);
+
+        SelectionListener listener = SelectionListener.widgetSelectedAdapter(e -> updateRoutinesCompatibility());
+        javaVersionCombo.addSelectionListener(listener);
+        routinesVersionCombo.addSelectionListener(listener);
+        updateRoutinesCompatibility();
+    }
+
+    private Group createCompilerGroup(Composite parent, String titleKey) {
+        Group group = new Group(parent, SWT.NONE);
+        group.setText(Messages.getString(titleKey));
+        group.setLayout(new GridLayout(2, false));
+        group.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false, 2, 1));
+        return group;
+    }
+
+    private Combo createCompilerCombo(Composite parent, List<String> versions) {
+        Label label = new Label(parent, SWT.NONE);
+        label.setText(Messages.getString("JavaVersionProjectSettingPage.compilerLevel")); //$NON-NLS-1$
+        Combo combo = new Combo(parent, SWT.READ_ONLY);
+        combo.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
+        for (String version : versions) {
+            combo.add(Messages.getString("JavaVersionProjectSettingPage.javaRelease", JavaUtils.getJavaRelease(version))); //$NON-NLS-1$
+        }
+        return combo;
+    }
+
+    private String getSelectedJobVersion() {
+        int selection = javaVersionCombo.getSelectionIndex();
+        return selection < 0 ? javaVersion : JavaUtils.JOB_JAVA_VERSIONS.get(selection);
+    }
+
+    private String getSelectedRoutinesVersion() {
+        int selection = routinesVersionCombo.getSelectionIndex();
+        return selection <= 0 ? "" : JavaUtils.AVAILABLE_VERSIONS.get(selection - 1); //$NON-NLS-1$
+    }
+
+    private void updateRoutinesCompatibility() {
+        int jobRelease = JavaUtils.getJavaRelease(getSelectedJobVersion());
+        String routinesVersion = getSelectedRoutinesVersion();
+        int routinesRelease = routinesVersion.isEmpty() ? jobRelease : JavaUtils.getJavaRelease(routinesVersion);
+        String messageKey = routinesRelease <= jobRelease ? "JavaVersionProjectSettingPage.routinesCompatible" //$NON-NLS-1$
+                : "JavaVersionProjectSettingPage.routinesRequireNewerTarget"; //$NON-NLS-1$
+        routinesCompatibility.setText(Messages.getString(messageKey, routinesRelease, jobRelease));
+        routinesCompatibility.requestLayout();
     }
 
     private void createTabArea(Composite parent) {
@@ -224,7 +290,12 @@ public class JavaVersionProjectSettingPage extends AbstractProjectSettingPage {
         if (javaVersionCombo == null) {
             return true;
         }
-        String newVersion = javaVersionCombo.getItem(javaVersionCombo.getSelectionIndex());
+        String newVersion = getSelectedJobVersion();
+        String previousRoutinesVersion = JavaUtils.getRoutinesJavaVersion(null);
+        String newRoutinesVersion = getSelectedRoutinesVersion();
+        CoreRuntimePlugin.getInstance().getProjectPreferenceManager()
+                .setValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY, newRoutinesVersion);
+        CoreRuntimePlugin.getInstance().getProjectPreferenceManager().save();
         if (!newVersion.equals(javaVersion)) {
             JavaUtils.updateProjectJavaVersion(newVersion);
         }
@@ -237,7 +308,11 @@ public class JavaVersionProjectSettingPage extends AbstractProjectSettingPage {
             getPreferenceStore().setValue(JavaUtils.CUSTOM_ACCESS_SETTINGS, customContent);
             ModuleAccessHelper.reset();
         }
-        return super.performOk();
+        boolean saved = super.performOk();
+        if (saved && !previousRoutinesVersion.equals(JavaUtils.getRoutinesJavaVersion(null))) {
+            AggregatorPomsHelper.rebuildRoutines();
+        }
+        return saved;
     }
 
 }

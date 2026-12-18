@@ -22,6 +22,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 
 import org.talend.commons.utils.PasswordEncryptUtil;
+import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.core.model.general.Project;
 import org.talend.core.model.properties.ComponentSetting;
 import org.talend.core.model.properties.ImplicitContextSettings;
@@ -29,12 +30,16 @@ import org.talend.core.model.properties.PropertiesFactory;
 import org.talend.core.model.properties.StatAndLogsSettings;
 import org.talend.core.model.properties.Status;
 import org.talend.core.model.properties.impl.PropertiesFactoryImpl;
+import org.talend.core.runtime.CoreRuntimePlugin;
+import org.talend.core.runtime.projectsetting.ProjectPreferenceManager;
 import org.talend.designer.core.model.utils.emf.talendfile.ElementParameterType;
 import org.talend.designer.core.model.utils.emf.talendfile.TalendFileFactory;
+import org.talend.designer.maven.tools.AggregatorPomsHelper;
 import org.talend.repository.ProjectManager;
 import org.talend.utils.security.StudioEncryption;
 import org.talend.utils.xml.XmlUtils;
 import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 import org.w3c.dom.NamedNodeMap;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
@@ -161,6 +166,20 @@ public class ImportProjectSettings {
         }
 
         project.getComponentsSettings().addAll(addedComponentSetting);
+
+        Element root = document.getDocumentElement();
+        if (root.hasAttribute(JavaUtils.ROUTINES_JAVA_VERSION_KEY)) {
+            String choice = root.getAttribute(JavaUtils.ROUTINES_JAVA_VERSION_KEY);
+            if (choice.isEmpty() || JavaUtils.AVAILABLE_VERSIONS.contains(choice)) {
+                String previous = JavaUtils.getRoutinesJavaVersion(null);
+                ProjectPreferenceManager manager = CoreRuntimePlugin.getInstance().getProjectPreferenceManager();
+                manager.setValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY, choice);
+                manager.save();
+                if (!previous.equals(JavaUtils.getRoutinesJavaVersion(null))) {
+                    AggregatorPomsHelper.rebuildRoutines();
+                }
+            }
+        }
 
     }
 

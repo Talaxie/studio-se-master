@@ -46,6 +46,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.ProgressMonitorDialog;
 import org.eclipse.jface.operation.IRunnableWithProgress;
 import org.eclipse.m2e.core.MavenPlugin;
@@ -68,8 +69,8 @@ import org.talend.core.ILibraryManagerService;
 import org.talend.core.context.Context;
 import org.talend.core.context.RepositoryContext;
 import org.talend.core.model.general.ILibrariesService;
-import org.talend.core.model.general.ModuleNeeded;
 import org.talend.core.model.general.ModuleNeeded.ELibraryInstallStatus;
+import org.talend.core.model.general.ModuleNeeded;
 import org.talend.core.model.general.Project;
 import org.talend.core.model.process.JobInfo;
 import org.talend.core.model.process.ProcessUtils;
@@ -259,6 +260,9 @@ public class AggregatorPomsHelper {
         if (forceBuild || CodeM2CacheManager.needUpdateCodeProject(currentProject, codeType)) {
             updateCodeProjectPom(monitor, codeType, codeProject.getProjectPom());
             MavenProjectUtils.updateMavenProject(monitor, codeProject.getProject());
+            if (ERepositoryObjectType.ROUTINES == codeType) {
+                MavenProjectUtils.applyRoutinesCompliance(codeProject.getJavaProject(), projectTechName);
+            }
             build(codeType, true, monitor);
             CodeM2CacheManager.updateCacheStatus(currentProject.getTechnicalLabel(), codeType, true);
         } else if (buildIfNoUpdate) {
@@ -321,6 +325,26 @@ public class AggregatorPomsHelper {
                 codeProject.buildModules(monitor, null, argumentsMap);
             }
         }
+    }
+
+    public static void rebuildRoutines() {
+        Project project = ProjectManager.getInstance().getCurrentProject();
+        Job.create("Rebuild custom routines", monitor -> { //$NON-NLS-1$
+            if (!project.equals(ProjectManager.getInstance().getCurrentProject())) {
+                return;
+            }
+            AggregatorPomsHelper helper = new AggregatorPomsHelper(project.getTechnicalLabel());
+            try {
+                helper.updateCodeProject(monitor, ERepositoryObjectType.ROUTINES, false, false);
+            } catch (Exception e) {
+                ExceptionHandler.process(e);
+            }
+            Set<CodesJarInfo> jars = CodesJarResourceCache.getAllCodesJars().stream()
+                    .filter(info -> project.getTechnicalLabel().equals(info.getProjectTechName())
+                            && info.getType() == ERepositoryObjectType.ROUTINESJAR)
+                    .filter(CodesJarM2CacheManager::needUpdateCodesJarProject).collect(Collectors.toSet());
+            CodesJarM2CacheManager.updateCodesJarProject(monitor, jars, true, true);
+        }).schedule();
     }
 
     public static void buildCodesProject() {
