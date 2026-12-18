@@ -10,6 +10,37 @@
     final THbaseOutput thbaseOutput = new THbaseOutput((CodeGeneratorArgument) argument);
     String cid = thbaseOutput.getCid();
 %>
+<%
+if (thbaseOutput.isUseBatchMode()) {
+    // Talaxie: the last batch, smaller than the batch size, is written too (previously: never sent).
+%>
+if (!batchPuts_<%=cid%>.isEmpty()) {
+    try {
+        table_<%=cid%>.put(batchPuts_<%=cid%>);
+        nb_line_<%=cid%> += batchPuts_<%=cid%>.size();
+        batchPuts_<%=cid%>.clear();
+    } catch (java.lang.Exception e) {
+<%
+    if (thbaseOutput.dieOnError()) {
+%>
+        throw(e);
+<%
+    } else {
+%>
+        System.out.println(e.getMessage());
+<%
+        if (thbaseOutput.isLog4jEnabled()) {
+%>
+        log.error("<%=cid%> - " + e.getMessage());
+<%
+        }
+    }
+%>
+    }
+}
+<%
+}
+%>
 
 // close hbase connection and configuration
 <%

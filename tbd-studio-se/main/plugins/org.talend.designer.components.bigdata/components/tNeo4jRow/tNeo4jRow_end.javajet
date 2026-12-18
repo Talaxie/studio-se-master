@@ -15,22 +15,62 @@
 
     boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
     String dbVersion = ElementParameterParser.getValue(node,"__DB_VERSION__");
+    boolean dieOnError = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));
+    // no connection selected, or an embedded one: the begin part only stops the job (see tNeo4jRow_begin)
+    boolean connectionError = false;
 	if(useExistingConnection){
 	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
         INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
         dbVersion = ElementParameterParser.getValue(connectionNode, "__DB_VERSION__");
+        connectionError = connectionNode == null || ("NEO4J_3_2_X".equals(dbVersion) && !"true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__")));
     }
-    if ("NEO4J_3_2_X".equals(dbVersion)) {
+    if (connectionError) {
+        // nothing was opened
+    } else if ("NEO4J_3_2_X".equals(dbVersion)) {
     %>
-        transaction_<%=cid%>.success();
-    	transaction_<%=cid%>.close();
+        // last commit
+        try {
+            transaction_<%=cid%>.success();
+            transaction_<%=cid%>.close();
+            nbNodeInserted_<%=cid%> += uncommittedCounters_<%=cid%>[0];
+            nbRelationshipInserted_<%=cid%> += uncommittedCounters_<%=cid%>[1];
+            nbPropertiesUpdated_<%=cid%> += uncommittedCounters_<%=cid%>[2];
+            nbNodeDeleted_<%=cid%> += uncommittedCounters_<%=cid%>[3];
+            nbRelationshipDeleted_<%=cid%> += uncommittedCounters_<%=cid%>[4];
+        } catch (Exception e_<%=cid%>) {
+            // an error only found at the commit (a deleted node that still has relationships...): nothing of the transaction is kept
+            globalMap.put("<%=cid%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+            <%
+            if (dieOnError) {
+                %>
+                throw(e_<%=cid%>);
+                <%
+            } else {
+                %>
+                System.err.println(e_<%=cid%>.getMessage());
+                System.err.println("<%=cid%>: the commit failed: the " + uncommitted_<%=cid%> + " statement(s) of the transaction are lost.");
+                <%
+            }
+            %>
+        }
+        // the session of this run is over (the finally part closes it when the component stops before this point)
+        session_<%=cid%>.close();
+        resourceMap.remove("databaseSession_<%=cid%>");
         globalMap.put("<%=cid %>_NB_NODE_INSERTED", nbNodeInserted_<%=cid%>);
 		globalMap.put("<%=cid %>_NB_RELATIONSHIP_INSERTED", nbRelationshipInserted_<%=cid%>);
 		globalMap.put("<%=cid %>_NB_PROPERTY_UPDATED", nbPropertiesUpdated_<%=cid%>);
 		globalMap.put("<%=cid %>_NB_NODE_DELETED", nbNodeDeleted_<%=cid%>);
 		globalMap.put("<%=cid %>_NB_RELATIONSHIP_DELETED", nbRelationshipDeleted_<%=cid%>);
-		
+
     <%
+        if (useExistingConnection && shutdownDb) {
+        %>
+        // "Close the connection at the end of the component": as tNeo4jClose would do (the finally part does it
+        // when the component stops before this point)
+        resourceMap.put("finish_<%=cid%>", true);
+        driver_<%=cid%>.close();
+        <%
+        }
     } else{
     	 if ("NEO4J_1_X_X".equals(dbVersion)) {
         %>

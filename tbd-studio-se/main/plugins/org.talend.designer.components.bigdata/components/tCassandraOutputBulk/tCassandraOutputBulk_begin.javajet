@@ -104,11 +104,32 @@ if("CASSANDRA_4_0".equals(dbVersion)) {
 			mapping += "\"";
 		} else if("MANUAL".equals(mappingType)) {
 			mapping = ElementParameterParser.getValue(node,"__STMT_MAPPING__");
+		} else if("NONE".equals(mappingType) && !useHeader && !useStatement) {
+			// Without header nor mapping, dsbulk would map the fields by position to the columns of the table in their
+			// CQL order: the columns of the schema (order of the file written here) are given instead.
+			mapping += "\"";
+			for(int i = 0; i < columns.size(); i++) {
+				if(i > 0) {
+					mapping += ", ";
+				}
+				mapping += i + "=" + columns.get(i).getOriginalDbColumnName();
+			}
+			mapping += "\"";
 		}
 		%>
 		//Mapping is <%=mapping%>
 		<%
-		if(!"NONE".equals(mappingType) && !mapping.isEmpty()) {
+		if(!mapping.isEmpty()) {
+			if("MANUAL".equals(mappingType)) {
+				// Manual mapping: a Java expression (text, context variable...), written as a HOCON string
+			%>
+				confFileWriter_<%=cid%>.write("dsbulk.schema.mapping");
+				confFileWriter_<%=cid%>.write("=\"");
+				confFileWriter_<%=cid%>.write((<%=mapping%>).replace("\\", "\\\\").replace("\"", "\\\""));
+				confFileWriter_<%=cid%>.write("\"");
+				confFileWriter_<%=cid%>.newLine();
+			<%
+			} else {
 			mapping = org.talend.core.model.utils.TalendTextUtils.addQuotes(mapping);
 		%>
 			confFileWriter_<%=cid%>.write("dsbulk.schema.mapping");
@@ -116,6 +137,7 @@ if("CASSANDRA_4_0".equals(dbVersion)) {
 			confFileWriter_<%=cid%>.write(<%=mapping%>);
 			confFileWriter_<%=cid%>.newLine();
 		<%
+			}
 		}
 		if(useStatement) {
 			String insertStatement = ElementParameterParser.getValue(node, "__INSERT_STMT__");
@@ -124,7 +146,7 @@ if("CASSANDRA_4_0".equals(dbVersion)) {
 				//write statement
 				confFileWriter_<%=cid%>.write("dsbulk.schema.query");
 				confFileWriter_<%=cid%>.write("=\"");
-				confFileWriter_<%=cid%>.write((<%=insertStatement%>).replace("\\", "\\\\"));
+				confFileWriter_<%=cid%>.write((<%=insertStatement%>).replace("\\", "\\\\").replace("\"", "\\\""));
 				confFileWriter_<%=cid%>.write("\"");
 				confFileWriter_<%=cid%>.newLine();
 				<%
@@ -156,19 +178,26 @@ if("CASSANDRA_4_0".equals(dbVersion)) {
 			//write data file path
 			confFileWriter_<%=cid%>.write("dsbulk.connector.csv.url");
 			confFileWriter_<%=cid%>.write("=\"");
-			confFileWriter_<%=cid%>.write((<%=filePath%>).replace("\\", "\\\\"));
+			confFileWriter_<%=cid%>.write((<%=filePath%>).replace("\\", "\\\\").replace("\"", "\\\""));
 			confFileWriter_<%=cid%>.write("\"");
 			confFileWriter_<%=cid%>.newLine();
 			
 			confFileWriter_<%=cid%>.write("dsbulk.connector.csv.delimiter");
 			confFileWriter_<%=cid%>.write("=\"");
-			confFileWriter_<%=cid%>.write((<%=fieldSeparator%>).replace("\\", "\\\\"));
+			confFileWriter_<%=cid%>.write((<%=fieldSeparator%>).replace("\\", "\\\\").replace("\"", "\\\""));
 			confFileWriter_<%=cid%>.write("\"");
 			confFileWriter_<%=cid%>.newLine();
 			
 			confFileWriter_<%=cid%>.write("dsbulk.connector.csv.escape");
 			confFileWriter_<%=cid%>.write("=\"");
-			confFileWriter_<%=cid%>.write((<%=escapeChar1%>).replace("\\", "\\\\"));
+			confFileWriter_<%=cid%>.write((<%=escapeChar1%>).replace("\\", "\\\\").replace("\"", "\\\""));
+			confFileWriter_<%=cid%>.write("\"");
+			confFileWriter_<%=cid%>.newLine();
+			
+			// encoding of the file written by this component
+			confFileWriter_<%=cid%>.write("dsbulk.connector.csv.encoding");
+			confFileWriter_<%=cid%>.write("=\"");
+			confFileWriter_<%=cid%>.write(<%=encoding%>);
 			confFileWriter_<%=cid%>.write("\"");
 			confFileWriter_<%=cid%>.newLine();
 		} //End of BufferedWriter try block

@@ -14,16 +14,47 @@
     boolean shutdownDb = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__SHUTDOWN_DB__"));
     String dbversion = ElementParameterParser.getValue(node,"__DB_VERSION__");
     String dbconn = "dbService_";
+    // no connection selected, or an embedded one: the begin part only stops the job (see tNeo4jRow_begin)
+    boolean connectionError = false;
 	if(useExistingConnection){
 	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
         INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
         dbconn +=  connection;
         dbversion = ElementParameterParser.getValue(connectionNode, "__DB_VERSION__");
+        connectionError = connectionNode == null || ("NEO4J_3_2_X".equals(dbversion) && !"true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__")));
     }else {
     	dbconn +=  cid;
     }
-    
-	if ((!"NEO4J_3_2_X".equals(dbversion)&&!useExistingConnection)||(useExistingConnection && shutdownDb)) {
+
+	if (connectionError) {
+		// nothing was opened
+	} else if ("NEO4J_3_2_X".equals(dbversion)) {
+%>
+		// the session is still there when the component stopped before its end
+		if(resourceMap.get("databaseSession_<%=cid%>") != null){
+			try {
+				((org.neo4j.driver.v1.Session)resourceMap.get("databaseSession_<%=cid%>")).close();
+			} catch (Exception sessionError_<%=cid%>) {
+				// the error that stopped the component is already reported
+			}
+		}
+<%
+		if (!useExistingConnection) {
+%>
+		// the driver of the component, opened once for the subjob
+		if(resourceMap.get("driver_<%=cid%>") != null) {
+			((org.neo4j.driver.v1.Driver) resourceMap.get("driver_<%=cid%>")).close();
+		}
+<%
+		} else if (shutdownDb) {
+%>
+		// "Close the connection at the end of the component": here when the component stopped before its end
+		if(resourceMap.get("finish_<%=cid%>") == null && globalMap.get("<%=dbconn%>") != null){
+			((org.neo4j.driver.v1.Driver) globalMap.get("<%=dbconn%>")).close();
+		}
+<%
+		}
+	} else if (!useExistingConnection || shutdownDb) {
 %>
 		if(resourceMap.get("finish_<%=cid%>") == null){
 			if(resourceMap.get("databaseService_<%=cid%>") != null){
@@ -31,15 +62,5 @@
 			}
 		}
 <%
-	}else if ("NEO4J_3_2_X".equals(dbversion)&&(!useExistingConnection)) {
-			%>
-			if(resourceMap.get("databaseSession_<%=cid%>") != null){
-				((org.neo4j.driver.v1.Session)resourceMap.get("databaseSession_<%=cid%>")).close();
-				
-			}
-			if(globalMap.get("<%=dbconn%>")!=null) {
-				((org.neo4j.driver.v1.Driver) globalMap.get("<%=dbconn%>")).close();
-			}
-			<%
 	}
 %>

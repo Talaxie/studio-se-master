@@ -14,17 +14,23 @@
     boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
     boolean shutdownDb = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__SHUTDOWN_DB__"));
     String dbVersion = ElementParameterParser.getValue(node,"__DB_VERSION__");
+    // no connection selected, or an embedded one: the begin part only stops the job (see tNeo4jInput_begin)
+    boolean connectionError = false;
 	if(useExistingConnection){
 	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
         INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
         dbVersion = ElementParameterParser.getValue(connectionNode, "__DB_VERSION__");
-    }%>
+        connectionError = connectionNode == null || ("NEO4J_3_2_X".equals(dbVersion) && !"true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__")));
+    }
+    if (!connectionError) {%>
     }
     <%
     if ("NEO4J_3_2_X".equals(dbVersion)) {
     %>
-    	
+
     }finally{
+    	// the number of rows read is known even when the read fails
+    	globalMap.put("<%=cid%>_NB_LINE", nb_line_<%=cid%>);
     <%if (!useExistingConnection||(useExistingConnection && shutdownDb)) {%>
     	driver_<%=cid%>.close();
 
@@ -41,6 +47,7 @@
 <%
 	}
 }
+    }
 %>
 
 

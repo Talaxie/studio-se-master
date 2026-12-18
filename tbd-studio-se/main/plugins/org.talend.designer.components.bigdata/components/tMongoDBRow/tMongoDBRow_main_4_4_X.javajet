@@ -16,6 +16,34 @@
 		} else if (isJsonCommand) {%>
 			result_<%=cid%> = db_<%=cid%>.runCommand(com.mongodb.BasicDBObject.parse(<%=jsonCommand%>));
 			<%
+		}
+		if(isKeyValueCommand || isJsonCommand) {
+			// the answer is shown, and an error answer (ok != 1, write errors) handled, like in the 3.5.X branch
+			%>
+			Object ok_<%=cid%> = result_<%=cid%>.get("ok");
+			if((ok_<%=cid%> instanceof Number) && ((Number) ok_<%=cid%>).doubleValue() == 1.0
+					&& result_<%=cid%>.get("writeErrors") == null && result_<%=cid%>.get("writeConcernError") == null) {
+				<%if(isLog4jEnabled) {%>
+					log.info("<%=cid%> - Return the result is : " + result_<%=cid%>.toJson());
+					<%
+				} else {%>
+					System.out.println(result_<%=cid%>.toJson());
+					<%
+				}%>
+			} else {
+				<%if(isLog4jEnabled) {%>
+					log.error("<%=cid%> - Error result: " + result_<%=cid%>.toJson());
+					<%
+				} else {%>
+					System.out.println(result_<%=cid%>.toJson());
+					<%
+				}
+				if(dieOnError) {%>
+					throw new Exception("Error result: " + result_<%=cid%>.toJson());
+					<%
+				}%>
+			}
+			<%
 		}%>
 
 	} catch(Exception e_<%=cid%>) {

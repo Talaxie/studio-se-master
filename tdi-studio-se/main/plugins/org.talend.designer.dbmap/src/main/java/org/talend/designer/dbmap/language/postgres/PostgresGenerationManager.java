@@ -147,13 +147,30 @@ public class PostgresGenerationManager extends DbGenerationManager {
     }
 
     private String replaceFields4Expression(DbMapComponent component, String expression, String subExpression) {
-        String subExpressionWithQuote = getHandledField(component, subExpression);
-        if (expression.indexOf(subExpressionWithQuote) != -1) {
+        // Every word equal to the name (schema, table, column) and not yet quoted is quoted, outside SQL strings
+        // ('...'). Before, nothing was replaced as soon as the quoted form appeared once in the expression (the other
+        // occurrences stayed unquoted), and words were also replaced inside strings ('name' -> '"name"').
+        if (subExpression == null || subExpression.isEmpty() || isVariable(subExpression)) {
             return expression;
-        } else {
-            return expression.replaceAll("\\b" + subExpression + "\\b", getHandledField(subExpression, true));
         }
-
+        java.util.regex.Pattern word = java.util.regex.Pattern
+                .compile("(?<![\"\\w])(?<!context\\.)" + java.util.regex.Pattern.quote(subExpression) + "(?![\\w\\\\])"); //$NON-NLS-1$ //$NON-NLS-2$
+        String quoted = java.util.regex.Matcher.quoteReplacement(getHandledField(component, subExpression));
+        StringBuilder replaced = new StringBuilder();
+        int start = 0;
+        boolean literal = false;
+        for (int i = 0; i <= expression.length(); i++) {
+            if (i == expression.length() || expression.charAt(i) == '\'') {
+                String part = expression.substring(start, i);
+                replaced.append(literal ? part : word.matcher(part).replaceAll(quoted));
+                if (i < expression.length()) {
+                    replaced.append('\'');
+                }
+                literal = !literal;
+                start = i + 1;
+            }
+        }
+        return replaced.toString();
     }
 
     @Override

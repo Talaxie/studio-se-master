@@ -18,7 +18,7 @@ package org.talend.designer.dbmap.language.operator;
 public class ComplexDbOperatorValues extends DbOperatorValues {
 
     protected void init3() {
-        operators.add(new DbOperator("EQUAL_ANY", "=", "( , )", false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        operators.add(new DbOperator("EQUAL_ANY", "= ANY", "( , )", false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         operators.add(new DbOperator("DIFFERENT_ANY", "<> ANY", "( , )", false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         operators.add(new DbOperator("STRICTLY_INFERIOR_ANY", "< ANY", "( , )", false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         operators.add(new DbOperator("INFERIOR_OR_EQUAL_ANY", "<= ANY", "( , )", false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

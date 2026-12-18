@@ -3,6 +3,7 @@
 		org.talend.core.model.process.INode
 		org.talend.core.model.process.ElementParameterParser
 		org.talend.designer.codegen.config.CodeGeneratorArgument
+		org.talend.core.model.utils.NodeUtil
 		java.util.List
 		java.util.Map
 	"
@@ -19,32 +20,79 @@
     String batchIndexName = (String) ElementParameterParser.getValue(node, "__IMPORT_INDEX_NAME__");
     String batchIndexFieldName = (String) ElementParameterParser.getValue(node, "__IMPORT_ID_FIELD__");
     Boolean insertIndexFieldName = Boolean.valueOf(ElementParameterParser.getValue(node, "__INSERT_IMPORT_ID_FIELD__"));
-    Integer indexCacheSize = Integer.valueOf(ElementParameterParser.getValue(node, "__IMPORT_INDEX_CACHE_SIZE__"));
+    // The size of the cache is an expression: a number, written as it is, or anything that gives a number at
+    // run time (a context variable, number or text).
+    String indexCacheSize = ElementParameterParser.getValue(node, "__IMPORT_INDEX_CACHE_SIZE__");
+    indexCacheSize = indexCacheSize == null ? "" : indexCacheSize.trim();
+    if (indexCacheSize.isEmpty()) {
+        indexCacheSize = "0";
+    } else {
+        try {
+            indexCacheSize = String.valueOf(Integer.valueOf(indexCacheSize));
+        } catch (NumberFormatException notANumber) {
+            indexCacheSize = "Integer.valueOf(String.valueOf(" + indexCacheSize + ").trim())";
+        }
+    }
     boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
-    
+    boolean shutdownDb = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__SHUTDOWN_DB__"));
+
 	if(!useExistingConnection) {
 	    List<Map<String, String>> configuration = (List<Map<String, String>>) ElementParameterParser.getObjectValue(node, "__CONFIGURATION__");
 	    String dbPath = ElementParameterParser.getValue(node, "__DATABASE_PATH__");
 	%>
 		// Transform configuration to Map configuration
-		java.util.Map<String, String> config = new java.util.HashMap();
+		java.util.Map<String, String> config_<%=cid%> = new java.util.HashMap();
 	<%
 	    if (configuration != null) {
 	        for (Map<String, String> params : configuration) {
+	            String key = params.get("KEY") == null ? "" : params.get("KEY").trim();
+	            String value = params.get("VALUE") == null ? "" : params.get("VALUE").trim();
+	            // a row without a name or without a value (a new row left as it is) is skipped
+	            if (key.isEmpty() || "\"\"".equals(key) || value.isEmpty()) {
+	                continue;
+	            }
+	            // the name is a text: it is quoted here when it is not already
+	            if (!(key.length() > 1 && key.startsWith("\"") && key.endsWith("\""))) {
+	                key = "\"" + key + "\"";
+	            }
 	            %>
-	                config.put("<%=params.get("KEY")%>", <%=params.get("VALUE")%>);
+	                config_<%=cid%>.put(<%=key%>, <%=value%>);
 	            <%
 	        }
 	    }
 	%>
 		// Just put the database into the global map
-		org.neo4j.talend.Neo4jBatchDatabase neo4jBatchDatabase_<%=cid%> = new org.neo4j.talend.Neo4jBatchDatabase(<%=dbPath%>, config);
-	
-	<%	
-	}else{%>
+		org.neo4j.talend.Neo4jBatchDatabase neo4jBatchDatabase_<%=cid%> = new org.neo4j.talend.Neo4jBatchDatabase(<%=dbPath%>, config_<%=cid%>);
+
+	<%
+	}else{
+	    // The connection has to be a tNeo4jConnection that opened an embedded database: one to a remote server
+	    // only holds a Bolt driver.
+	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
+	    INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
+	    String connectionError = cid + ": the embedded database of " + connection + " is not open: " + connection + " has to run before this component, and tNeo4jClose after it.";
+	    if (connectionNode == null) {
+	        connectionError = cid + ": no connection is selected: choose a tNeo4jConnection component in the Connection list, or clear \\\"Use an existing connection\\\" and give the database path.";
+	    } else if ("true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__"))) {
+	        connectionError = cid + ": the connection " + connection + " uses a remote server, and " + cid + " writes in an embedded database: clear \\\"Use a remote server\\\" in " + connection + ", or clear \\\"Use an existing connection\\\" here and give the database path.";
+	    }
+	%>
 
 // Retrieve connection
 org.neo4j.talend.Neo4jBatchDatabase neo4jBatchDatabase_<%=cid%> = (org.neo4j.talend.Neo4jBatchDatabase) globalMap.get("<%=idConn%>");
+if (neo4jBatchDatabase_<%=cid%> == null) {
+	throw new RuntimeException("<%=connectionError%>");
+}
+if (neo4jBatchDatabase_<%=cid%>.getInserter() == null) {
+	throw new RuntimeException("<%=cid%>: the embedded database of <%=connection%> is already shut down.");
+}
+	<%}
+	// The database of the component, or the one of the connection when the box asks for it, is shut down by the
+	// end part; when the component stops before, by the finally part. (A try block opened here and closed in
+	// the end part does not compile when two such components share a subjob.)
+	if (!useExistingConnection || shutdownDb) {
+	%>
+resourceMap.put("neo4jBatchDatabase_<%=cid%>", neo4jBatchDatabase_<%=cid%>);
 	<%}%>
 // Create Batch Node insert
 org.neo4j.talend.Neo4jBatchInserterNode neo4jBatchNodeInserter_<%=cid%> = new org.neo4j.talend.Neo4jBatchInserterNode(neo4jBatchDatabase_<%=cid%>, "<%=labelsField%>", <%=batchIndexName%>, "<%=batchIndexFieldName%>",<%=insertIndexFieldName%>,<%=indexCacheSize%>);
@@ -56,4 +104,3 @@ globalMap.put("neo4jBatchDatabaseIndexMap_<%=cid%>", neo4jBatchDatabase_<%=cid%>
 // Create counter
 int nb_line_<%=cid%> = 0;
 
-   try{

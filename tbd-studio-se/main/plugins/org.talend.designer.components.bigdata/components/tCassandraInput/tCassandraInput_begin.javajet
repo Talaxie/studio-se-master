@@ -57,6 +57,7 @@
     }else{  
     %>
         <%@ include file="@{org.talend.designer.components.bigdata}/components/tCassandraConnection/tCassandraConnection_datastax_connect.javajet"%>
+        resourceMap.put("connection_<%=cid%>", connection_<%=cid%>);
     <%
 	}
 	String query = ElementParameterParser.getValue(node, "__QUERY__").replaceAll("[\r\n]", " ");	
@@ -88,6 +89,11 @@
 						%>
 							<%=connName%>.<%=columnName%> = row_<%=cid%>.getUuid("<%=dbColumnName%>").toString();
 						<%
+						}else{
+							// Other or empty DB type: the value read by the driver, as text
+						%>
+							<%=connName%>.<%=columnName%> = String.valueOf(row_<%=cid%>.getObject("<%=dbColumnName%>"));
+						<%
 						}
 					}else if(javaType == JavaTypesManager.OBJECT){
 						if("varint".equals(dbType)){
@@ -103,6 +109,11 @@
 							<%=connName%>.<%=columnName%> = row_<%=cid%>.getObject("<%=dbColumnName%>");
 						<%
 						}else if("set".equals(dbType)){
+						%>
+							<%=connName%>.<%=columnName%> = row_<%=cid%>.getObject("<%=dbColumnName%>");
+						<%
+						}else{
+							// Other or empty DB type: the value read by the driver
 						%>
 							<%=connName%>.<%=columnName%> = row_<%=cid%>.getObject("<%=dbColumnName%>");
 						<%
@@ -139,6 +150,24 @@
 						%>
 							<%=connName%>.<%=columnName%> = java.util.Date.from(row_<%=cid%>.getLocalTime("<%=dbColumnName%>").atDate(java.time.LocalDate.ofEpochDay(0)).atZone(java.time.ZoneId.systemDefault()).toInstant());	
 						<%
+						}else{
+							// Other or empty DB type: converted from the value read by the driver
+						%>
+							{
+								Object value_<%=cid%> = row_<%=cid%>.getObject("<%=dbColumnName%>");
+								if(value_<%=cid%> instanceof java.time.Instant){
+									<%=connName%>.<%=columnName%> = java.util.Date.from((java.time.Instant)value_<%=cid%>);
+								}else if(value_<%=cid%> instanceof java.time.LocalDate){
+									<%=connName%>.<%=columnName%> = java.util.Date.from(((java.time.LocalDate)value_<%=cid%>).atStartOfDay().atZone(java.time.ZoneId.systemDefault()).toInstant());
+								}else if(value_<%=cid%> instanceof java.time.LocalTime){
+									<%=connName%>.<%=columnName%> = java.util.Date.from(((java.time.LocalTime)value_<%=cid%>).atDate(java.time.LocalDate.ofEpochDay(0)).atZone(java.time.ZoneId.systemDefault()).toInstant());
+								}else if(value_<%=cid%> instanceof java.util.Date){
+									<%=connName%>.<%=columnName%> = (java.util.Date)value_<%=cid%>;
+								}else{
+									throw new IllegalArgumentException("<%=cid%> - Column <%=columnName%>: a value of CQL type " + row_<%=cid%>.getColumnDefinitions().get("<%=dbColumnName%>").getType() + " can't be read as a Date.");
+								}
+							}
+						<%
 						}
 					}else if(javaType == JavaTypesManager.BIGDECIMAL){
 					%> 
@@ -159,7 +188,7 @@
 					}else if(javaType == JavaTypesManager.LONG){
 						if("time".equals(dbType)){
 						%>
-							<%=connName%>.<%=columnName%> = (long)row_<%=cid%>.getLocalTime("<%=dbColumnName%>").toSecondOfDay();	
+							<%=connName%>.<%=columnName%> = row_<%=cid%>.getLocalTime("<%=dbColumnName%>").toNanoOfDay();	
 						<%
 						}else{
 						%> 
@@ -174,6 +203,11 @@
 						if("ascii".equals(dbType) || "text".equals(dbType) || "varchar".equals(dbType)){
 						%>
 						<%=connName%>.<%=columnName%> = row_<%=cid%>.getString("<%=dbColumnName%>").charAt(0);
+						<%
+						}else{
+							// Other or empty DB type: first character of the value read by the driver, as text
+						%>
+						<%=connName%>.<%=columnName%> = String.valueOf(row_<%=cid%>.getObject("<%=dbColumnName%>")).charAt(0);
 						<%
 						}
 					}

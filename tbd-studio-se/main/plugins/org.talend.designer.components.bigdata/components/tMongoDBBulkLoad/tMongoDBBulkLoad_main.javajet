@@ -213,9 +213,9 @@
                 args_<%=cid%>.add(<%=usedAuthenticationDB%>);
                 <%
             } else if(authenticationMechanism.equals("MONGODBCR_MEC")){
+                // MONGODB-CR is refused by mongoimport 100.x and removed from MongoDB 4.0: no mechanism given,
+                // mongoimport negotiates it with the server (SCRAM, or MONGODB-CR with an old server and tool)
                 %>
-                args_<%=cid%>.add("--authenticationMechanism");
-                args_<%=cid%>.add("MONGODB-CR");
                 args_<%=cid%>.add("--authenticationDatabase");
                 args_<%=cid%>.add(<%=usedAuthenticationDB%>);
                 <%
@@ -224,7 +224,7 @@
                 args_<%=cid%>.add("--authenticationMechanism");
                 args_<%=cid%>.add("PLAIN");
                 args_<%=cid%>.add("--authenticationDatabase");
-                args_<%=cid%>.add("'$external'");
+                args_<%=cid%>.add("$external");
                 <%
             } else if(authenticationMechanism.equals("SCRAMSHA256_MEC")) {
             	%>
@@ -453,7 +453,7 @@
 	<%
     }
 	%>			
-	process_<%=cid %>.waitFor();
+	int exitValue_<%=cid%> = process_<%=cid %>.waitFor();
 	normal_<%=cid%>.join();
 	<%
     if(printLog){
@@ -461,6 +461,15 @@
 		error_<%=cid%>.join();
 	<%
     }
+    // a failure of mongoimport (exit code other than 0) is reported
+	%>
+	if (exitValue_<%=cid%> != 0) {
+		<%if(isLog4jEnabled){%>
+			log.error("<%=cid%> - mongoimport failed with exit code " + exitValue_<%=cid%> + ".");
+		<%}%>
+		System.err.println("<%=cid%> - mongoimport failed with exit code " + exitValue_<%=cid%> + ".");
+	}
+	<%
     if(isLog4jEnabled){
 	%>	
 		log.info("<%=cid%> - Has been imported "+globalMap.get("<%=cid %>_NB_LINE")+" objects.");

@@ -61,7 +61,9 @@
 		private String CASSANDRA = "cassandra_datastax_id";
 		private String CASSANDRA22 = "cassandra22_datastax_id";
         
-        private String[] KeyWords = {"ADD","ALL","ALLOW","ALTER","AND","ANY","APPLY","AS","ASC","ASCII","AUTHORIZE","BATCH","BEGIN","BIGINT","BLOB","BOOLEAN","BY","CLUSTERING","COLUMNFAMILY","COMPACT","CONSISTENCY","COUNT","COUNTER","CREATE","CUSTOM","DECIMAL","DELETE","DESC","DISTINCT","DOUBLE","DROP","EACH_QUORUM","EXISTS","FILTERING","FLOAT","FROM","frozen","GRANT","IF","IN","INDEX","INET","INFINITY","INSERT","INT","INTO","KEY","KEYSPACE","KEYSPACES","LEVEL","LIMIT","LIST","LOCAL_ONE","LOCAL_QUORUM","MAP","MODIFY","NAN","NORECURSIVE","NOSUPERUSER","NOT","OF","ON","ONE","ORDER","PASSWORD","PERMISSION","PERMISSIONS","PRIMARY","QUORUM","RENAME","REVOKE","SCHEMA","SELECT","SET","STATIC","STORAGE","SUPERUSER","TABLE","TEXT","TIMESTAMP","TIMEUUID","THREE","TO","TOKEN","TRUNCATE","TTL","TWO","TYPE","UNLOGGED","UPDATE","USE","USER","USERS","USING","UUID","VALUES","VARCHAR","VARINT","WHERE","WITH","WRITETIME"};
+        // Reserved CQL keywords (the list of the DataStax driver 4.13, Strings.RESERVED_KEYWORDS): a column with one of these
+        // names must be quoted.
+        private List<String> KeyWords = java.util.Arrays.asList("add","allow","alter","and","apply","asc","authorize","batch","begin","by","columnfamily","create","default","delete","desc","describe","drop","entries","execute","from","full","grant","if","in","index","infinity","insert","into","is","keyspace","limit","materialized","mbean","mbeans","modify","nan","norecursive","not","null","of","on","or","order","primary","rename","replace","revoke","schema","select","set","table","to","token","truncate","unlogged","unset","update","use","using","view","where","with");
         
         private INode node;
         private String action;
@@ -235,7 +237,7 @@
             return "\\\"";
         }  
         private String wrapProtectedChar(String keyword){
-        	if(keyword.matches("^[a-z]+$")){
+        	if(keyword.matches("^[a-z]+$") && !KeyWords.contains(keyword)){
         		return keyword;
         	}else{
         		return getLProtectedChar(keyword) + keyword + getRProtectedChar(keyword);
@@ -244,7 +246,7 @@
         public List<String> getValueColumns(){
         	java.util.List<String> valueColumnsName = new java.util.ArrayList<String>();
         	for(Column col : valueColumns){
-        		valueColumnsName.add(col.getName());
+        		valueColumnsName.add(col.getDBName());
         	}
         	return valueColumnsName;
         }
@@ -267,11 +269,15 @@
         	createKSSQL.append("\" + ");
         	createKSSQL.append(this.keyspace);
         	createKSSQL.append(" + \"");
-        	createKSSQL.append("WITH REPLICATION = {\'class\' : \'" + ElementParameterParser.getValue(this.node, "__REPLICA_STRATEGY__") + "\',");
-        	if("SimpleStrategy".equals(ElementParameterParser.getValue(this.node, "__REPLICA_STRATEGY__"))){
+        	createKSSQL.append("WITH REPLICATION = {\'class\' : \'" + ElementParameterParser.getValue(this.node, "__REPLICA_STRATEGY__") + "\'");
+        	List<Map<String, String>> replicas = ElementParameterParser.getTableValue(this.node, "__NETWORK_REPLICA_TABLE__");
+        	boolean simpleStrategy = "SimpleStrategy".equals(ElementParameterParser.getValue(this.node, "__REPLICA_STRATEGY__"));
+        	if(simpleStrategy || (replicas != null && !replicas.isEmpty())){
+        		createKSSQL.append(",");
+        	}
+        	if(simpleStrategy){
         		createKSSQL.append("'replication_factor' : \" + " + ElementParameterParser.getValue(this.node, "__SIMEPLE_REPLICA_NUMBER__") + " + \"}\"");
         	}else{
-        		List<Map<String, String>> replicas = ElementParameterParser.getTableValue(this.node, "__NETWORK_REPLICA_TABLE__");
         		int count = 1;
         		for(Map<String, String> replica : replicas){
         			createKSSQL.append("\'\" + " + replica.get("DATACENTER_NAME") + " + \"\' : \" + " + replica.get("REPLICA_NUMBER") + " + \"");
@@ -333,6 +339,25 @@
             }
             createSQL.append(")\"");
             return createSQL.toString();
+        }
+        /** Column of the CREATE TABLE whose DB type is set, list or map without the type of its elements, else null. */
+        public String getUnsupportedCreateColumn(){
+            List<String> unsupportTypes = java.util.Arrays.asList(new String[]{"set", "list", "map"});
+            List<Column> columns = new ArrayList<Column>();
+            if(!"DELETE".equals(action)){
+                columns.addAll(keys);
+                columns.addAll(normals);
+                if("UPDATE".equals(action)){
+                    columns.addAll(conditions);
+                }
+            }
+            for(Column column : columns){
+                String dbType = validateDBType(column);
+                if(dbType != null && unsupportTypes.contains(dbType.trim().toLowerCase())){
+                    return column.getDBName() + " (" + dbType.trim() + ")";
+                }
+            }
+            return null;
         }
         public boolean containsUnsupportTypes(){
         	boolean unsupport = false;
@@ -624,7 +649,7 @@
                 setStmt.append(assignStmt +".setFloat(" + index + ", " + columnValue + ");\r\n");
             }else if("int".equals(dbType)){
             	setStmt.append(assignStmt +".setInt(" + index + ", " + columnValue + ");\r\n");
-            }else if("bigint".equals(dbType) || "count".equals(dbType)){
+            }else if("bigint".equals(dbType) || "counter".equals(dbType)){
                 setStmt.append(assignStmt +".setLong(" + index + ", " + columnValue + ");\r\n");
             }else if(version22){
             	if("smallint".equals(dbType)){
@@ -653,6 +678,11 @@
             return "cassandra40_datastax_id";
         }
 		
+		/** DB type "list", "list<text>"... (frozen<...> excluded). */
+		private boolean isCollection(String dbType, String collection){
+			return dbType != null && (collection.equals(dbType) || dbType.replace(" ", "").toLowerCase().startsWith(collection + "<"));
+		}
+		
 		protected String generateSetStmt(String assignStmt, Column column, String inConnName, int index){
             String dbType = validateDBType(column);
             String columnValue = inConnName + "." + column.getName();
@@ -663,59 +693,74 @@
                 setStmt.append(assignStmt + ".setToNull(" + index + ");\r\n");
                 setStmt.append("} else {");
             }
-			setStmt.append(assignStmt).append(" = ");
+			// Value set by the statement (" = " written after the choice: an unknown combination gets a default below)
+			StringBuilder value = new StringBuilder();
 
             if("ascii".equals(dbType) || "text".equals(dbType) || "varchar".equals(dbType)){
             	if(JavaTypesManager.STRING == column.getJavaType()){
-                    setStmt.append(assignStmt +".setString(" + index + ", " + columnValue + ");\r\n");
+                    value.append(assignStmt +".setString(" + index + ", " + columnValue + ");\r\n");
             	}else if(JavaTypesManager.CHARACTER == column.getJavaType()){
-            		setStmt.append(assignStmt +".setString(" + index + ", String.valueOf(" + columnValue + "));\r\n");
+            		value.append(assignStmt +".setString(" + index + ", String.valueOf(" + columnValue + "));\r\n");
             	}
             }else if("timeuuid".equals(dbType) || "uuid".equals(dbType)){
-                setStmt.append(assignStmt +".setUuid(" + index + ", java.util.UUID.fromString(" + columnValue + "));\r\n");
+                value.append(assignStmt +".setUuid(" + index + ", java.util.UUID.fromString(" + columnValue + "));\r\n");
             }else if("varint".equals(dbType)){
-                setStmt.append(assignStmt +".setBigInteger(" + index + ", (java.math.BigInteger)" + columnValue + ");\r\n");
+                value.append(assignStmt +".setBigInteger(" + index + ", (java.math.BigInteger)" + columnValue + ");\r\n");
             }else if("inet".equals(dbType)){
-                setStmt.append(assignStmt +".setInetAddress(" + index + ", (java.net.InetAddress)" + columnValue + ");\r\n");
-            }else if("map".equals(dbType)){
-                setStmt.append(assignStmt +".setMap(" + index + ", (java.util.Map)" + columnValue + ", (Class)(((java.util.Map)" + columnValue + ").isEmpty() ? String.class : ((java.util.Map<Object, Object>)" + columnValue + ").entrySet().iterator().next().getKey().getClass()), (Class)(((java.util.Map)" + columnValue + ").isEmpty() ? String.class : ((java.util.Map<Object, Object>)" + columnValue + ").entrySet().iterator().next().getValue().getClass()));\r\n");
-            }else if("set".equals(dbType)){
-                setStmt.append(assignStmt +".setSet(" + index + ", (java.util.Set)" + columnValue + ", (Class)(((java.util.Set)" + columnValue + ").isEmpty() ? String.class : ((java.util.Set)" + columnValue + ").iterator().next().getClass()));\r\n");
-            }else if("list".equals(dbType)){
-                setStmt.append(assignStmt +".setList(" + index + ", " + columnValue + ", (Class)(" + columnValue + ".isEmpty() ? String.class : " + columnValue + ".get(0).getClass()));\r\n");
+                value.append(assignStmt +".setInetAddress(" + index + ", (java.net.InetAddress)" + columnValue + ");\r\n");
+            }else if(isCollection(dbType, "map")){
+                value.append(assignStmt +".setMap(" + index + ", (java.util.Map)" + columnValue + ", (Class)(((java.util.Map)" + columnValue + ").isEmpty() ? String.class : ((java.util.Map<Object, Object>)" + columnValue + ").entrySet().iterator().next().getKey().getClass()), (Class)(((java.util.Map)" + columnValue + ").isEmpty() ? String.class : ((java.util.Map<Object, Object>)" + columnValue + ").entrySet().iterator().next().getValue().getClass()));\r\n");
+            }else if(isCollection(dbType, "set")){
+                value.append(assignStmt +".setSet(" + index + ", (java.util.Set)" + columnValue + ", (Class)(((java.util.Set)" + columnValue + ").isEmpty() ? String.class : ((java.util.Set)" + columnValue + ").iterator().next().getClass()));\r\n");
+            }else if(isCollection(dbType, "list")){
+                value.append(assignStmt +".setList(" + index + ", " + columnValue + ", (Class)(" + columnValue + ".isEmpty() ? String.class : " + columnValue + ".get(0).getClass()));\r\n");
             }else if("boolean".equals(dbType)){
-                setStmt.append(assignStmt +".setBoolean(" + index + ", " + columnValue + ");\r\n");
+                value.append(assignStmt +".setBoolean(" + index + ", " + columnValue + ");\r\n");
             }else if("blob".equals(dbType)){
-                setStmt.append(assignStmt +".setByteBuffer(" + index + ", java.nio.ByteBuffer.wrap(" + columnValue + "));\r\n");
+                value.append(assignStmt +".setByteBuffer(" + index + ", java.nio.ByteBuffer.wrap(" + columnValue + "));\r\n");
             }else if("timestamp".equals(dbType)){
 				if(JavaTypesManager.LONG == column.getJavaType()) {
-					setStmt.append(assignStmt +".setInstant(" + index + ", java.time.Instant.ofEpochMilli(" + columnValue + "));\r\n");
+					value.append(assignStmt +".setInstant(" + index + ", java.time.Instant.ofEpochMilli(" + columnValue + "));\r\n");
 				} else if(JavaTypesManager.DATE == column.getJavaType()) {
-					setStmt.append(assignStmt +".setInstant(" + index + ", " + columnValue + ".toInstant());\r\n");
+					value.append(assignStmt +".setInstant(" + index + ", " + columnValue + ".toInstant());\r\n");
                 }
             }else if("decimal".equals(dbType)){
-                setStmt.append(assignStmt +".setBigDecimal(" + index + ", " + columnValue + ");\r\n");
+                value.append(assignStmt +".setBigDecimal(" + index + ", " + columnValue + ");\r\n");
             }else if("double".equals(dbType)){
-                setStmt.append(assignStmt +".setDouble(" + index + ", " + columnValue + ");\r\n");
+                value.append(assignStmt +".setDouble(" + index + ", " + columnValue + ");\r\n");
             }else if("float".equals(dbType)){
-                setStmt.append(assignStmt +".setFloat(" + index + ", " + columnValue + ");\r\n");
+                value.append(assignStmt +".setFloat(" + index + ", " + columnValue + ");\r\n");
             }else if("int".equals(dbType)){
-            	setStmt.append(assignStmt +".setInt(" + index + ", " + columnValue + ");\r\n");
-            }else if("bigint".equals(dbType) || "count".equals(dbType)){
-                setStmt.append(assignStmt +".setLong(" + index + ", " + columnValue + ");\r\n");
+            	value.append(assignStmt +".setInt(" + index + ", " + columnValue + ");\r\n");
+            }else if("bigint".equals(dbType) || "counter".equals(dbType)){
+                value.append(assignStmt +".setLong(" + index + ", " + columnValue + ");\r\n");
             }else if("smallint".equals(dbType)){
-            	setStmt.append(assignStmt +".setShort(" + index + ", " + columnValue + ");\r\n");
+            	value.append(assignStmt +".setShort(" + index + ", " + columnValue + ");\r\n");
             }else if("tinyint".equals(dbType)){
-            	setStmt.append(assignStmt +".setByte(" + index + ", " + columnValue + ");\r\n");
+            	value.append(assignStmt +".setByte(" + index + ", " + columnValue + ");\r\n");
             }else if("time".equals(dbType)){
 				if(JavaTypesManager.DATE == column.getJavaType()) {
-					setStmt.append(assignStmt +".setLocalTime(" + index + ", " + columnValue + ".toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalTime());\r\n");
+					value.append(assignStmt +".setLocalTime(" + index + ", " + columnValue + ".toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalTime());\r\n");
 				} else if(JavaTypesManager.LONG == column.getJavaType()) {
-					setStmt.append(assignStmt +".setLocalTime(" + index + ", new java.util.Date(" + columnValue + ").toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalTime());\r\n");
+					// CQL time: nanoseconds since midnight
+					value.append(assignStmt +".setLocalTime(" + index + ", java.time.LocalTime.ofNanoOfDay(" + columnValue + "));\r\n");
 				}
             }else if("date".equals(dbType)){
-            	setStmt.append(assignStmt +".setLocalDate(" + index + ", " + columnValue + ".toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate());\r\n");
+				if(JavaTypesManager.DATE == column.getJavaType()) {
+            	value.append(assignStmt +".setLocalDate(" + index + ", " + columnValue + ".toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate());\r\n");
+				}
             }
+            if(value.length() == 0){
+            	JavaType javaType = column.getJavaType();
+            	if(("ascii".equals(dbType) || "text".equals(dbType) || "varchar".equals(dbType)) && javaType != JavaTypesManager.DATE && javaType != JavaTypesManager.BYTE_ARRAY && javaType != JavaTypesManager.LIST){
+            		value.append(assignStmt +".setString(" + index + ", String.valueOf(" + columnValue + "));\r\n");
+            	}else{
+            		// Other combination of DB type and Java type: codec of the driver for the class of the value (clear error
+            		// "Codec not found for requested operation" if there is none)
+            		value.append(assignStmt +".set(" + index + ", (Object)(" + columnValue + "), (Class)((Object)(" + columnValue + ")).getClass());\r\n");
+            	}
+            }
+            setStmt.append(assignStmt).append(" = ").append(value);
 
             if(column.isObject()){
                 setStmt.append("}\r\n");

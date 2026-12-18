@@ -9,20 +9,17 @@ imports="
 <%
 
 if((isCustom && isHadoop2) || (!isCustom && hbaseDistrib != null && hbaseDistrib.doSupportNewHBaseAPI())) {
-    if (!isHBase2x) {
+    // Talaxie: no connection is created here just to be closed (previously: with the HBase 1 API,
+    // HConnectionManager.getConnection(conf) opened a new connection and closed it, waiting for ZooKeeper when
+    // the cluster cannot be reached). With the HBase 1 API, the connection of an HTable created from the
+    // configuration is released when the table is closed; with the HBase 2 API, the component closes the
+    // connection it opened (connection_<cid>). The tHBaseClose closes the connection of the tHBaseConnection.
+    if (isHBase2x) {
 %>
-        org.apache.hadoop.hbase.client.HConnection hConnection_<%=cid%> = org.apache.hadoop.hbase.client.HConnectionManager.getConnection(conn_<%=cid%>);
-<% 
-    }
-    // Talaxie: with the HBase 2 API, nothing is cached per configuration: the connection stored by the
-    // tHBaseConnection is closed by the tHBaseClose itself (previously: a new connection was created here
-    // just to close it, which waits for ZooKeeper when the cluster cannot be reached).
-    if (!isHBase2x) {
-%>        
-        if ((hConnection_<%=cid%> != null) && (!hConnection_<%=cid%>.isClosed())) {
-            hConnection_<%=cid%>.close();
+        if (connection_<%=cid%> != null) {
+            connection_<%=cid%>.close();
         }
-<% 
+<%
     }
 %>
 <%} else {%>

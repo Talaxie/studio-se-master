@@ -5,6 +5,7 @@
 		org.talend.core.model.metadata.IMetadataTable
 		org.talend.core.model.metadata.IMetadataColumn
 		org.talend.core.model.process.IConnection
+		org.talend.core.model.process.IConnectionCategory
 		org.talend.designer.codegen.config.CodeGeneratorArgument
 		java.util.List
 	"
@@ -37,16 +38,56 @@
     String incomingConnName = null;
     String outgoingConnName = null;
 
-    if (inputs.size() > 0) {
-        IConnection in = inputs.get(0);
-        incomingConnName = in.getName();
+    // only a data link brings a row: an Iterate link or a trigger has no relationship to give
+    IConnection dataInput = null;
+    for (IConnection in : inputs) {
+        if (in.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+            dataInput = in;
+            incomingConnName = in.getName();
+            break;
+        }
     }
+    if (incomingConnName != null) {
+        // With "Die on error", the library stops on a node it does not find and only gives the internal numbers of
+        // the nodes it found: the message is rebuilt here with the row and the identifiers looked for.
+        boolean dieOnError = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));
+        String startIndexField = ElementParameterParser.getValue(node, "__START_INDEX_FIELD__");
+        String endIndexField = ElementParameterParser.getValue(node, "__END_INDEX_FIELD__");
+        IMetadataTable inputTable = dataInput.getMetadataTable();
+        boolean knownFields = inputTable != null && startIndexField != null && endIndexField != null && inputTable.getColumn(startIndexField) != null && inputTable.getColumn(endIndexField) != null;
+        if (dieOnError && knownFields) {
+%>
+
+    try {
+        neo4jBatchRelInserter_<%=cid%>.create(<%=incomingConnName%>,  columnList_<%=cid%>);
+    } catch (RuntimeException e_<%=cid%>) {
+        String message_<%=cid%> = e_<%=cid%>.getMessage();
+        if (message_<%=cid%> == null || !message_<%=cid%>.startsWith("Can't find start node ")) {
+            throw e_<%=cid%>;
+        }
+        String missing_<%=cid%> = "";
+        if (message_<%=cid%>.startsWith("Can't find start node null ")) {
+            missing_<%=cid%> = "no node of the index \"" + startIndexName_<%=cid%> + "\" has the identifier " + <%=incomingConnName%>.<%=startIndexField%> + " (start node, column <%=startIndexField%>)";
+        }
+        if (message_<%=cid%>.endsWith(" or end node null")) {
+            missing_<%=cid%> += (missing_<%=cid%>.isEmpty() ? "" : ", and ") + "no node of the index \"" + endIndexName_<%=cid%> + "\" has the identifier " + <%=incomingConnName%>.<%=endIndexField%> + " (end node, column <%=endIndexField%>)";
+        }
+        throw new RuntimeException("<%=cid%>: row " + (nb_line_<%=cid%> + 1) + ": " + missing_<%=cid%> + ".");
+    }
+<%
+        } else {
 %>
 
     neo4jBatchRelInserter_<%=cid%>.create(<%=incomingConnName%>,  columnList_<%=cid%>);
+<%
+        }
+%>
 
     // Increment counter
     nb_line_<%=cid %>++;
+<%
+    }
+%>
 
 
 

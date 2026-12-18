@@ -1,0 +1,28 @@
+<%@ jet
+	imports="
+		org.talend.core.model.process.INode
+		org.talend.core.model.process.ElementParameterParser
+		org.talend.designer.codegen.config.CodeGeneratorArgument
+	"
+%>
+<%
+    // General Talend object
+    CodeGeneratorArgument codeGenArgument = (CodeGeneratorArgument) argument;
+    INode node = (INode)codeGenArgument.getArgument();
+    String cid = node.getUniqueName();
+    boolean shutdownDb = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__SHUTDOWN_DB__"));
+    boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
+
+    // The component stopped before its end part: the database it had to shut down is still open.
+    if(!useExistingConnection||(useExistingConnection && shutdownDb)){
+%>
+	if (resourceMap.get("neo4jBatchDatabase_<%=cid%>") != null) {
+		try {
+			((org.neo4j.talend.Neo4jBatchDatabase) resourceMap.get("neo4jBatchDatabase_<%=cid%>")).shutdown();
+		} catch (Exception shutdownError_<%=cid%>) {
+			System.err.println("<%=cid%>: the embedded database could not be shut down: " + shutdownError_<%=cid%>);
+		}
+	}
+<%
+    }
+%>

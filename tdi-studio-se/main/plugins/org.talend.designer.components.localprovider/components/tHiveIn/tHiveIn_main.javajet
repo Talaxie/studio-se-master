@@ -21,6 +21,8 @@ imports="
 	CodeGeneratorArgument codeGenArgument = (CodeGeneratorArgument) argument;
 	INode node = (INode)codeGenArgument.getArgument();
 	final String cid = node.getUniqueName();
+	// Name of the tHiveInput: this component is its "Out" part (tHiveInput_1_Out), whose variables are those of the tHiveInput.
+	final String inputCid = cid.endsWith("_Out") ? cid.substring(0, cid.length() - "_Out".length()) : cid;
 	String processId = node.getProcess().getId();
 
 	String dbname = ElementParameterParser.getValue(node, "__DBNAME__");
@@ -160,7 +162,7 @@ bw_<%=cid%>.write("!set showHeader false\n");
 	if (hiveDistrib.isExecutedThroughWebHCat()) {
 %>
         bw_<%=cid%>.write(<%=dbquery%> + ";");
-        globalMap.put("<%=cid.replaceAll("tHiveIn", "tHiveInput")%>_QUERY", <%=dbquery%>);
+        globalMap.put("<%=inputCid%>_QUERY", <%=dbquery%>);
 
         bw_<%=cid%>.close();
 
@@ -205,21 +207,26 @@ bw_<%=cid%>.write("!set showHeader false\n");
         // INSERT OVERWRITE DIRECTORY '$GOOGLE_JARS_BUCKET/hivetmp/' ROW FORMAT DELIMITED FIELDS TERMINATED BY '\t'
 
         <%
-        String gsTempDir = "";
+        String gsBucket = "\"\"";
         if(ElementParameterParser.getBooleanValue(node,"__USE_EXISTING_CONNECTION__")) {
             String connection = ElementParameterParser.getValue(node,"__CONNECTION__");
             for (INode pNode : node.getProcess().getNodesOfType("tHiveConnection")) {
                 if (connection != null && connection.equals(pNode.getUniqueName())) {
-                    gsTempDir = ElementParameterParser.getValue(pNode, "__GOOGLE_JARS_BUCKET__") + " + \"hivetemp\" ";
+                    gsBucket = ElementParameterParser.getValue(pNode, "__GOOGLE_JARS_BUCKET__");
                     break;
                 }
             }
         } else {
-            gsTempDir = ElementParameterParser.getValue(node, "__GOOGLE_JARS_BUCKET__") + " + \"hivetemp\" ";
+            gsBucket = ElementParameterParser.getValue(node, "__GOOGLE_JARS_BUCKET__");
         }
+        // The temporary folder is a subfolder of the jars bucket ("/" was missing between them).
+        String gsTempDir = "gsTempDir_" + cid;
         %>
+        String gsBucket_<%=cid%> = <%=gsBucket%>;
+        String gsTempDir_<%=cid%> = (gsBucket_<%=cid%>.endsWith("/") ? gsBucket_<%=cid%> : gsBucket_<%=cid%> + "/") + "hivetemp";
         instance_<%=cid%>.addQuery("INSERT OVERWRITE DIRECTORY '" + <%=gsTempDir%> + "' ROW FORMAT DELIMITED FIELDS TERMINATED BY '\t' "
                 + <%=dbquery%>.replace("';'", "'\\;'") + ";");
+        globalMap.put("<%=inputCid%>_QUERY", <%=dbquery%>);
         if (libjars_<%=cid%>.length() > 0) {
             instance_<%=cid%>.addLibJars(libjars_<%=cid%>.toString().substring(0, libjars_<%=cid%>.length()-1));
         }
@@ -271,7 +278,13 @@ bw_<%=cid%>.write("!set showHeader false\n");
                     for (org.jets3t.service.model.GSObject objectSummary_<%=cid%> : objects_<%=cid%>) {
                         String objkey_<%=cid%> = objectSummary_<%=cid%>.getKey();
                         org.jets3t.service.model.GSObject obj_<%=cid%> = service_<%=cid%>.getObject(bucketName_<%=cid%>, objkey_<%=cid%>);
-                        System.out.println(obj_<%=cid%>);
+                        <%
+                        if (isLog4jEnabled) {
+                        %>
+                            log.debug("<%=cid%> - Object read: " + obj_<%=cid%>);
+                        <%
+                        }
+                        %>
                         if (obj_<%=cid%> != null) {
                             if (!obj_<%=cid%>.isDirectoryPlaceholder()) {
                                 inputStreamList_<%=cid%>.add(obj_<%=cid%>.getDataInputStream());

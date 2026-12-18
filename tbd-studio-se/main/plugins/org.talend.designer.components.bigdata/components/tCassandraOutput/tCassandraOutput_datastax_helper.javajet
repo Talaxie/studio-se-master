@@ -104,6 +104,17 @@ class CassandraOutputGenHelper{
 	public void genCFAction(){
 		String tableAction = ElementParameterParser.getValue(node, "__ACTION_ON_COLUMN_FAMILY__");
 	    String dataAction = ElementParameterParser.getValue(node, "__DATA_ACTION__");
+	    // CREATE TABLE with a set, list or map column without the type of its elements: clear error before any action on the table
+	    boolean createTable = "DROP_CREATE".equals(tableAction) || "CREATE".equals(tableAction) || "DROP_IF_EXISTS_AND_CREATE".equals(tableAction) || "CREATE_IF_NOT_EXISTS".equals(tableAction);
+	    String unsupportedColumn = createTable && !"DELETE".equals(dataAction) ? cqlManager.getUnsupportedCreateColumn() : null;
+	    if(unsupportedColumn != null){
+	    %>
+	    	if(true){
+	    		throw new IllegalArgumentException("<%=cid%> - The table can't be created: the DB type of column <%=unsupportedColumn%> doesn't give the type of its elements (for example list<text>). Give it in the DB type, or create the table beforehand.");
+	    	}
+	    <%
+	    	return;
+	    }
 		if(!"NONE".equals(tableAction) && !"DELETE".equals(dataAction)){
 			if("DROP_CREATE".equals(tableAction)){
 			%>

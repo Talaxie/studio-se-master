@@ -193,7 +193,12 @@ public class OracleGenerationManager extends DbGenerationManager {
             boolean isFirstClause = true;
             for (int i = 0; i < lstSizeInputTables; i++) {
                 ExternalDbMapTable inputTable = inputTables.get(i);
-                if (buildConditions(component, sbWhere, inputTable, false, isFirstClause)) {
+                // CROSS JOIN, implicit or (+) join: all the conditions of the table in the WHERE clause.
+                if (conditionsInWhere(inputTable, i)) {
+                    if (buildConditions4WhereClause(isFirstClause, component, sbWhere, inputTable, false)) {
+                        isFirstClause = false;
+                    }
+                } else if (buildConditions(component, sbWhere, inputTable, false, isFirstClause)) {
                     isFirstClause = false;
                 }
             }

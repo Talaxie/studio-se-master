@@ -4,6 +4,7 @@
             org.talend.core.model.process.ElementParameterParser 
             org.talend.core.model.process.INode
             org.talend.core.model.process.IConnection
+            org.talend.core.model.process.IConnectionCategory
             org.talend.core.model.metadata.IMetadataColumn
 			org.talend.core.model.metadata.IMetadataTable
 			org.talend.core.model.metadata.types.JavaTypesManager
@@ -20,16 +21,22 @@
     List<Map<String, String>> mapping = (List<Map<String, String>>) ElementParameterParser.getObjectValue(node, "__MAPPING__");
     boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
     String dbVersion = ElementParameterParser.getValue(node,"__DB_VERSION__");
+    // no connection selected, or an embedded one: the begin part only stops the job (see tNeo4jInput_begin)
+    boolean connectionError = false;
 	if(useExistingConnection){
 	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
         INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
         dbVersion = ElementParameterParser.getValue(connectionNode, "__DB_VERSION__");
+        connectionError = connectionNode == null || ("NEO4J_3_2_X".equals(dbVersion) && !"true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__")));
     }
-    
+
     // Retrieve internal schema
     List<IMetadataColumn> columns = null;
-    List<IMetadataTable> metadatas = node.getMetadataList();    
-   	Map<String, IMetadataColumn> columnsMapped = new HashMap<String, IMetadataColumn>();
+    List<IMetadataTable> metadatas = node.getMetadataList();
+    // The rows of the mapping, in their order: a map by expression would only keep one of the columns that
+    // read the same expression.
+   	List<String> returnParameters = new java.util.ArrayList<String>();
+   	List<IMetadataColumn> columnsMapped = new java.util.ArrayList<IMetadataColumn>();
     if (metadatas != null && metadatas.size() > 0) {
     	IMetadataTable metadata = metadatas.get(0);
     	if (metadata != null){
@@ -38,10 +45,13 @@
     	for (Map<String, String> rowMapping : mapping) {
 	    	String returnParameter = rowMapping.get("RETURN_PARAMETER");
 	    	IMetadataColumn column = metadata.getColumn(rowMapping.get("SCHEMA_COLUMN"));
-	    	columnsMapped.put(returnParameter, column);
+	    	if (column != null) {
+	    		returnParameters.add(returnParameter);
+	    		columnsMapped.add(column);
+	    	}
     	}
     }
-    
+
     // Retrieve input and output Talend connections
     List<? extends IConnection> inputs = node.getIncomingConnections();
     List<? extends IConnection> outputs = node.getOutgoingSortedConnections();
@@ -53,19 +63,25 @@
     	incomingConnName = in.getName();
    	}
    	
-   	if (outputs.size() > 0) {
-   		IConnection out = outputs.get(0);
-   		outgoingConnName = out.getName();
+   	for (IConnection out : outputs) {
+   		// first data flow: a trigger (On Subjob Ok...) has no row to fill
+   		if (out.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+   			outgoingConnName = out.getName();
+   			break;
+   		}
    	}
     
+     if (connectionError) {
+         // nothing to read
+     } else {
      if ("NEO4J_3_2_X".equals(dbVersion)) {
 %>
      org.neo4j.driver.v1.Record row_<%=cid%> = resultIterator_<%=cid%>.next();
      org.neo4j.driver.v1.Value value_<%=cid%> = null;
      <%
-     for (Map.Entry<String, IMetadataColumn> columnMapped : columnsMapped.entrySet()) {
-		String returnParameter = columnMapped.getKey();	
-		IMetadataColumn column = columnMapped.getValue();	
+     for (int mapped = 0; mapped < columnsMapped.size(); mapped++) {
+		String returnParameter = returnParameters.get(mapped);
+		IMetadataColumn column = columnsMapped.get(mapped);
 		if(returnParameter!=null&&!"".equals(returnParameter)){
 		%>
 		expression_<%=cid%> = <%=returnParameter%>;
@@ -85,8 +101,21 @@
 				<%
 				if (cType.equals("id_Date")) {
 					%>
-					if (value_<%=cid%>.type().name().equals("LONG")) {
+					if (value_<%=cid%>.type().name().equals("INTEGER")) {
 						<%=outgoingConnName%>.<%=column%> = new java.util.Date(value_<%=cid%>.asLong());
+					// Temporal values of Neo4j 3.4 and later. A value without a time zone (DATE, LOCAL_DATE_TIME,
+					// LOCAL_TIME) is taken in the time zone of the JVM, as a text read with a pattern; a time
+					// without a date is put on January 1st, 1970.
+					} else if (value_<%=cid%>.type().name().equals("DATE")) {
+						<%=outgoingConnName%>.<%=column%> = java.util.Date.from(value_<%=cid%>.asLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant());
+					} else if (value_<%=cid%>.type().name().equals("LOCAL_DATE_TIME")) {
+						<%=outgoingConnName%>.<%=column%> = java.util.Date.from(value_<%=cid%>.asLocalDateTime().atZone(java.time.ZoneId.systemDefault()).toInstant());
+					} else if (value_<%=cid%>.type().name().equals("DATE_TIME")) {
+						<%=outgoingConnName%>.<%=column%> = java.util.Date.from(value_<%=cid%>.asZonedDateTime().toInstant());
+					} else if (value_<%=cid%>.type().name().equals("TIME")) {
+						<%=outgoingConnName%>.<%=column%> = java.util.Date.from(value_<%=cid%>.asOffsetTime().atDate(java.time.LocalDate.ofEpochDay(0)).toInstant());
+					} else if (value_<%=cid%>.type().name().equals("LOCAL_TIME")) {
+						<%=outgoingConnName%>.<%=column%> = java.util.Date.from(value_<%=cid%>.asLocalTime().atDate(java.time.LocalDate.ofEpochDay(0)).atZone(java.time.ZoneId.systemDefault()).toInstant());
 					<%
 					if (column.getPattern() != null && !column.getPattern().isEmpty()) {
 						%>
@@ -108,7 +137,7 @@
 					}
 				} else if (cType.equals("id_List")) {
 					%>
-					if (value_<%=cid%>.type().name().equals("LIST")) {				
+					if (value_<%=cid%>.type().name().startsWith("LIST")) {				
 						java.util.Collection<?> collection = value_<%=cid%>.asList();				
 						<%=outgoingConnName%>.<%=column%> = new java.util.ArrayList(collection);
 					} else {
@@ -125,32 +154,31 @@
 					<%
 				} else if (cType.equals("id_Long")) {
 					%>
-					if (value_<%=cid%>.type().name().equals("LONG")) {
+					if (value_<%=cid%>.type().name().equals("INTEGER")) {
 						<%=outgoingConnName%>.<%=column%> =  value_<%=cid%>.asLong();
-					} else if (value_<%=cid%>.type().name().equals("DOUBLE")) {
+					} else if (value_<%=cid%>.type().name().equals("FLOAT")) {
 						<%=outgoingConnName%>.<%=column%> = (Long) Math.round( value_<%=cid%>.asDouble());
 					} else {
-						<%=outgoingConnName%>.<%=column%> = new Long(value_<%=cid%>.toString());
+						<%=outgoingConnName%>.<%=column%> = new Long(neo4jUtil_<%=cid%>.asText(value_<%=cid%>));
 					}
 					<%
 				} else if (cType.equals("id_Integer")) {
 					%>
 					if (value_<%=cid%>.type().name().equals("INTEGER")) {
 						<%=outgoingConnName%>.<%=column%> =  value_<%=cid%>.asInt();
-					} else if (value_<%=cid%>.type().name().equals("DOUBLE")) {
+					} else if (value_<%=cid%>.type().name().equals("FLOAT")) {
 						<%=outgoingConnName%>.<%=column%> = (int) Math.round(value_<%=cid%>.asDouble());
 					} else {
-						<%=outgoingConnName%>.<%=column%> = new Integer(value_<%=cid%>.toString());
+						<%=outgoingConnName%>.<%=column%> = new Integer(neo4jUtil_<%=cid%>.asText(value_<%=cid%>));
 					}
 					<%
 				} else if (cType.equals("id_Float")) {
 					%>
 					if (value_<%=cid%>.type().name().equals("FLOAT")) {
-						<%=outgoingConnName%>.<%=column%> = value_<%=cid%>.asFloat();
-					} else if (value_<%=cid%>.type().name().equals("DOUBLE")) {
-					 	<%=outgoingConnName%>.<%=column%> = (value_<%=cid%>.asDouble()).floatValue();
+						// a Bolt FLOAT is a 64-bit number: asFloat() refuses most values (LossyCoercion)
+						<%=outgoingConnName%>.<%=column%> = (float) value_<%=cid%>.asDouble();
 					} else {
-						<%=outgoingConnName%>.<%=column%> = new Float(value_<%=cid%>.toString());
+						<%=outgoingConnName%>.<%=column%> = new Float(neo4jUtil_<%=cid%>.asText(value_<%=cid%>));
 					}
 					<%
 				} else if (cType.equals("id_Boolean")) {
@@ -158,25 +186,23 @@
 					if (value_<%=cid%>.type().name().equals("BOOLEAN")) {
 						<%=outgoingConnName%>.<%=column%> = value_<%=cid%>.asBoolean();
 					} else {
-						<%=outgoingConnName%>.<%=column%> = new Boolean(value_<%=cid%>.toString());
+						<%=outgoingConnName%>.<%=column%> = new Boolean(neo4jUtil_<%=cid%>.asText(value_<%=cid%>));
 					}
 					<%
 				} else if (cType.equals("id_Double")) {
 					%>
-					if (value_<%=cid%>.type().name().equals("DOUBLE")) {
+					if (value_<%=cid%>.type().name().equals("FLOAT")) {
 						<%=outgoingConnName%>.<%=column%> = value_<%=cid%>.asDouble();
-					} else if (value_<%=cid%>.type().name().equals("FLOAT")) {
-					 	<%=outgoingConnName%>.<%=column%> = (value_<%=cid%>.asFloat()).doubleValue();
 					} else {
-						<%=outgoingConnName%>.<%=column%> = new Double(value_<%=cid%>.toString());
+						<%=outgoingConnName%>.<%=column%> = new Double(neo4jUtil_<%=cid%>.asText(value_<%=cid%>));
 					}
 					<%
 				} else if (cType.equals("id_byte[]")) {
 					%>
-					if (value_<%=cid%>.type().name().equals("BYTEARRAY")) {
+					if (value_<%=cid%>.type().name().equals("BYTES")) {
 						<%=outgoingConnName%>.<%=column%> =  value_<%=cid%>.asByteArray();
 					}else{
-						<%=outgoingConnName%>.<%=column%> = value_<%=cid%>.toString().getBytes();
+						<%=outgoingConnName%>.<%=column%> = neo4jUtil_<%=cid%>.asText(value_<%=cid%>).getBytes();
 					}
 					<%
 				} else if (cType.equals("id_Object")) {
@@ -188,7 +214,7 @@
 					if (value_<%=cid%>.asObject() instanceof <%=JavaTypesManager.getTypeToGenerate(cType,true)%>) {
 						<%=outgoingConnName%>.<%=column%> = (<%=JavaTypesManager.getTypeToGenerate(cType,true)%>) value_<%=cid%>.asObject();
 					}else{
-						<%=outgoingConnName%>.<%=column%>=ParserUtils.parseTo_<%=typeToGenerate%>(value_<%=cid%>.toString());
+						<%=outgoingConnName%>.<%=column%>=ParserUtils.parseTo_<%=typeToGenerate%>(neo4jUtil_<%=cid%>.asText(value_<%=cid%>));
 					}
 					<%
 				}
@@ -201,9 +227,9 @@
 	java.util.Map<String, Object> row_<%=cid%> = resultIterator_<%=cid%>.next();
 	Object value_<%=cid%> = null;
 <%
-	for (Map.Entry<String, IMetadataColumn> columnMapped : columnsMapped.entrySet()) {
-		String returnParameter = columnMapped.getKey();	
-		IMetadataColumn column = columnMapped.getValue();	
+	for (int mapped = 0; mapped < columnsMapped.size(); mapped++) {
+		String returnParameter = returnParameters.get(mapped);
+		IMetadataColumn column = columnsMapped.get(mapped);
 		%>
 		expression_<%=cid%> = <%=returnParameter%>!=null?<%=returnParameter%>:"";
 		value_<%=cid%> = row_<%=cid%>.get(expression_<%=cid%>);
@@ -335,4 +361,6 @@
 	}
 }
 %>
-nb_line_<%=cid%>++;
+nb_line_<%=cid%>++;<%
+     }
+%>

@@ -390,7 +390,14 @@ String inputConnName = null;
 	%>
 	//for feature:10589
 	<%if(useIndependentProcess){%>
-		paraList_<%=cid %>.add("--stat_port=" + null);
+		// A child job in its own JVM cannot share the statistics socket of this job. When this JVM has no such
+		// socket (job started with --father_pid, or connection refused), this job writes its statistics on its
+		// standard output: the child job does the same, and its lines come back through the output of this job.
+		if (portStats != null && !(routines.system.GlobalResource.resourceMap.get(portStats) instanceof java.net.Socket)) {
+			paraList_<%=cid %>.add("--stat_port=" + portStats);
+		} else {
+			paraList_<%=cid %>.add("--stat_port=" + null);
+		}
 	<%}else{%>
 		paraList_<%=cid %>.add("--stat_port=" + portStats);
 	<%}%>

@@ -495,7 +495,11 @@ public abstract class DbGenerationManager {
             boolean isFirstClause = true;
             for (int i = 0; i < lstSizeInputTables; i++) {
                 ExternalDbMapTable inputTable = inputTables.get(i);
-                if (buildConditions(component, sbWhere, inputTable, false, isFirstClause, false)) {
+                if (conditionsInWhere(inputTable, i)) {
+                    if (buildConditions4WhereClause(isFirstClause, component, sbWhere, inputTable, false)) {
+                        isFirstClause = false;
+                    }
+                } else if (buildConditions(component, sbWhere, inputTable, false, isFirstClause, false)) {
                     isFirstClause = false;
                 }
             }
@@ -1409,9 +1413,14 @@ public abstract class DbGenerationManager {
                 entryName = getColumnName(null, entryName, getQuote(component));
             }
             String locationInputEntry = language.getLocation(tableName, getHandledField(component, entryName));
-            appendSqlQuery(sbWhere, DbMapSqlConstants.SPACE, isSqlQuery);
-            appendSqlQuery(sbWhere, locationInputEntry, isSqlQuery);
-            appendSqlQuery(sbWhere, getSpecialRightJoin(table), isSqlQuery);
+            // EXISTS (and NOT EXISTS) does not apply to the column: "EXISTS (...)", not "column EXISTS (...)", which the
+            // database refuses.
+            boolean exists = isExistsOperator(dbOperator);
+            if (!exists) {
+                appendSqlQuery(sbWhere, DbMapSqlConstants.SPACE, isSqlQuery);
+                appendSqlQuery(sbWhere, locationInputEntry, isSqlQuery);
+                appendSqlQuery(sbWhere, getSpecialRightJoin(table), isSqlQuery);
+            }
 
             appendSqlQuery(sbWhere, DbMapSqlConstants.SPACE, isSqlQuery);
             if (operatorIsSet) {
@@ -1435,13 +1444,35 @@ public abstract class DbGenerationManager {
             } else if (expressionIsSet) {
                 String exp = replaceVariablesForExpression(component, expression);
                 appendSqlQuery(sbWhere, exp, isSqlQuery);
-                appendSqlQuery(sbWhere, getSpecialLeftJoin(table), isSqlQuery);
+                if (!exists) {
+                    appendSqlQuery(sbWhere, getSpecialLeftJoin(table), isSqlQuery);
+                }
             }
             conditionWritten = true;
 
         }
 
         return conditionWritten;
+    }
+
+    /**
+     * Joined table (not the first one) whose conditions go into no ON clause (CROSS JOIN, implicit join, Oracle (+)
+     * join): all its conditions, "explicit join" checked or not, go into the WHERE clause, as buildSqlUpdate does for
+     * CROSS JOIN. Before, a checked condition was written nowhere (silent cartesian product).
+     */
+    protected boolean conditionsInWhere(ExternalDbMapTable inputTable, int index) {
+        if (index == 0) {
+            return false;
+        }
+        IJoinType joinType = language.getJoin(inputTable.getJoinType());
+        return joinType == AbstractDbLanguage.JOIN.CROSS_JOIN || language.unuseWithExplicitJoin().contains(joinType);
+    }
+
+    /** EXISTS or NOT EXISTS operator, written without the column. */
+    protected static boolean isExistsOperator(IDbOperator dbOperator) {
+        String operator = dbOperator == null ? null : dbOperator.getOperator();
+        return operator != null && ("EXISTS".equalsIgnoreCase(operator.trim()) //$NON-NLS-1$
+                || "NOT EXISTS".equalsIgnoreCase(operator.trim())); //$NON-NLS-1$
     }
 
     protected String getSpecialRightJoin(ExternalDbMapTable table) {
@@ -2558,11 +2589,18 @@ public abstract class DbGenerationManager {
                             .removeQuotesIfExist(
                                     target.getElementParameter(p_DIFFERENT_TABLE_NAME).getValue().toString());
                 } else {
-                    String p_ELT_TABLE_NAME = "ELT_TABLE_NAME";
-                    if (target.getElementParameter(p_ELT_TABLE_NAME) != null) {
-                        outTableName = TalendQuoteUtils
-                                .removeQuotesIfExist(
-                                        target.getElementParameter(p_ELT_TABLE_NAME).getValue().toString());
+                    // The link name, as the tELT*Output templates use for every action (INSERT, UPDATE, DELETE,
+                    // MERGE); ELT_TABLE_NAME was used here: with a renamed link, UPDATE ... FROM (update statement)
+                    // did not write into the same table as the other actions.
+                    if (connection.getName() != null && !connection.getName().trim().isEmpty()) {
+                        outTableName = TalendQuoteUtils.removeQuotesIfExist(connection.getName());
+                    } else {
+                        String p_ELT_TABLE_NAME = "ELT_TABLE_NAME";
+                        if (target.getElementParameter(p_ELT_TABLE_NAME) != null) {
+                            outTableName = TalendQuoteUtils
+                                    .removeQuotesIfExist(
+                                            target.getElementParameter(p_ELT_TABLE_NAME).getValue().toString());
+                        }
                     }
                 }
             }

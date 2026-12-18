@@ -120,6 +120,11 @@ if(useExistingConn) {
         %>
         String url_<%=cid%> = "jdbc:oracle:thin:@(description=(address=(protocol=tcp)(host=" + <%=dbhost%> + ")(port=" + <%=dbport%> + "))(connect_data=(service_name=" + <%=dbname%> + ")))";
         <%
+    } else if(("ORACLE_OCI").equals(connectionType)) {
+        // OCI driver as in tOracleConnection: the database of the map is the local service name (TNS alias).
+        %>
+        String url_<%=cid%> = "jdbc:oracle:oci8:@" + <%=dbname%>;
+        <%
     } else if("ORACLE_RAC".equals(connectionType)) {
     	String rac_url = ElementParameterParser.getValue(previousNode, "__RAC_URL__");
         %>
@@ -181,6 +186,14 @@ java.sql.PreparedStatement pstmt_<%=cid %> =null;
 
 <%
 }
+%>
+int nb_line_<%=cid%> = 0;
+int nb_line_updated_<%=cid%> = 0;
+int nb_line_inserted_<%=cid%> = 0;
+int nb_line_deleted_<%=cid%> = 0;
+int nb_line_merged_<%=cid%> = 0;
+try {
+<%
 if(columnList != null && columnList.size()>0){
 
 class Column{
@@ -622,17 +635,10 @@ if(!dryRun){
 <%
         }
 	}
-%>
-int nb_line_<%=cid%> = 0;
-int nb_line_updated_<%=cid%> = 0;
-int nb_line_inserted_<%=cid%> = 0;
-int nb_line_deleted_<%=cid%> = 0;
-int nb_line_merged_<%=cid%> = 0;
-	<%
 
 }
 
-if(dbtable != null && columnList != null){
+if(dbtable != null && columnList != null && columnList.size() > 0){
   if(!dryRun){
 	if(("INSERT").equals(dataAction)){
 	%>
@@ -673,10 +679,34 @@ System.out.println("--> " + nb_line_updated_<%=cid%> + " rows updated. \n");
   }
 }
 // END
+%>
+} catch (java.lang.Throwable e_<%=cid%>) {
+<%
+if(!dryRun){
+%>
+	// Close the statement and the component's own connection on error too, without hiding the error.
+	if (pstmt_<%=cid %> != null) {
+		try { pstmt_<%=cid %>.close(); } catch (java.sql.SQLException ignored_<%=cid%>) { }
+	}
+<%
+	if(!useExistingConn) {
+%>
+	if (conn_<%=cid%> != null) {
+		try { conn_<%=cid%>.close(); } catch (java.sql.SQLException ignored_<%=cid%>) { }
+	}
+<%
+	}
+}
+%>
+	throw e_<%=cid%>;
+}
+<%
 if(!dryRun){
 %>
 
-pstmt_<%=cid %>.close();
+if (pstmt_<%=cid %> != null) {
+	pstmt_<%=cid %>.close();
+}
 
 <%
 }

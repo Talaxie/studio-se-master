@@ -73,14 +73,30 @@
 			// BulkWrite 
 			// Last write if number of rows added is less than bulksize
 			if(bulkWrite){
+				// the last batch fails like the others: error reported, job stopped only with "Die on error"
+				boolean dieOnError = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));
 		        %>
 		        // if bulkWriteOperationCounter_<%=cid%> == 1 the bulkWriteOperation_<%=cid%> is empty, do not execute.
 		        if (bulkWriteOperationCounter_<%=cid%> != 1) {
+		        try {
 		    <%if(dbversion.equals("MONGODB_3_5_X") || "MONGODB_4_4_X".equals(dbversion)){%>
 		    	coll_<%=cid%>.bulkWrite(bulkWriteOperation_<%=cid%>, new com.mongodb.client.model.BulkWriteOptions().ordered(<%=bulkWriteType%>));
 		    <%} else {%>
 		    	bulkWriteOperation_<%=cid%>.execute();
 		    <%}%>
+		        } catch (Exception e_<%=cid%>) {
+		        	<%if(dieOnError) {%>
+		        		throw e_<%=cid%>;
+		        		<%
+		        	} else {
+		        		if(isLog4jEnabled) {%>
+		        			log.error("<%=cid%> - " + e_<%=cid%>.getMessage());
+		        			<%
+		        		}%>
+		        		System.err.println(e_<%=cid%>.getMessage());
+		        		<%
+		        	}%>
+		        }
 		        }
 		        <%
 			}

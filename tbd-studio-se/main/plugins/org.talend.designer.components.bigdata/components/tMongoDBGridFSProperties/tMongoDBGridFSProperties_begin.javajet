@@ -177,6 +177,12 @@
                             } else if (("md5".equalsIgnoreCase(columnName)) && version_3_5_X) {%>
                                 valueObj_<%=cid%> = file.getMD5();
                                 <%
+                            } else if ("md5".equalsIgnoreCase(columnName)) {
+                                // driver 4: no getMD5(), md5 of the files document (written by an older driver) or null
+                                %>
+                                org.bson.Document md5Doc_<%=cid%> = db_<%=cid%>.getCollection(<%=bucketName%> + ".files").find(com.mongodb.client.model.Filters.eq("_id", file.getId())).projection(com.mongodb.client.model.Projections.include("md5")).first();
+                                valueObj_<%=cid%> = md5Doc_<%=cid%> == null ? null : md5Doc_<%=cid%>.get("md5");
+                                <%
                             } else if ("Metadata".equalsIgnoreCase(columnName)) {%>
                                 valueObj_<%=cid%> = file.getMetadata();
                                 <%
@@ -228,6 +234,9 @@
                                     <%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_<%=typeToGenerate %>(valueObj_<%=cid%>.toString());
                                     <%
                                 }%>
+                            } else {
+                                // no value: not the one of the previous file
+                                <%=firstConnName %>.<%=column.getLabel() %> = <%=JavaTypesManager.getDefaultValueFromJavaType(typeToGenerate)%>;
                             }
                             <%
                         }

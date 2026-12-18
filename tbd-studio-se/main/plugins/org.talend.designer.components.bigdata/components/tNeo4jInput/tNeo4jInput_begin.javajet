@@ -17,9 +17,29 @@
     boolean remoteServer = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__REMOTE_SERVER__"));
     String query = ElementParameterParser.getValue(node, "__QUERY__");
     String dbVersion = ElementParameterParser.getValue(node,"__DB_VERSION__");
-    query = query.replaceAll("\n"," ");
-    query = query.replaceAll("\r"," ");
+    // the line breaks of the query are kept (written \n in the text): a // comment ends with its line
+    query = NodeUtil.replaceCRLFInMEMO_SQL(query);
 
+    // An existing connection has to be a tNeo4jConnection to a remote server (Bolt driver): an embedded one only
+    // holds a batch database, which this component cannot query.
+    String connectionError = null;
+	if(useExistingConnection){
+	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
+        INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
+        if (connectionNode == null) {
+            connectionError = cid + ": no connection is selected: choose a tNeo4jConnection component in the Connection list, or clear \\\"Use an existing connection\\\".";
+        } else if ("NEO4J_3_2_X".equals(ElementParameterParser.getValue(connectionNode, "__DB_VERSION__")) && !"true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__"))) {
+            connectionError = cid + ": the connection " + connection + " opens an embedded database, which " + cid + " cannot query: it needs a connection to a remote server (\\\"Use a remote server\\\" checked in " + connection + ").";
+        }
+    }
+    if (connectionError != null) {
+    %>
+        int nb_line_<%=cid%> = 0;
+        if (true) {
+            throw new RuntimeException("<%=connectionError%>");
+        }
+    <%
+    } else {
 	if(useExistingConnection){
 	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
         INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
@@ -28,6 +48,9 @@
     	if("NEO4J_3_2_X".equals(dbVersion)){
 		%>
 		org.neo4j.driver.v1.Driver driver_<%=cid%> = (org.neo4j.driver.v1.Driver)globalMap.get("<%=dbconn%>");
+		if (driver_<%=cid%> == null) {
+			throw new RuntimeException("<%=cid%>: the connection <%=connection%> is not open: it has to run before this component.");
+		}
 		<%} else {%>
 		org.neo4j.graphdb.GraphDatabaseService databaseService_<%=cid%> = (org.neo4j.graphdb.GraphDatabaseService) globalMap.get("<%=dbconn%>");
 	<%
@@ -90,6 +113,10 @@ if ("NEO4J_3_2_X".equals(dbVersion)){%>
 			 }
 		}
 		return value;
+	}
+	// text of a value: toString() puts a STRING between quotes
+	public String asText(org.neo4j.driver.v1.Value value){
+		return "STRING".equals(value.type().name()) ? value.asString() : value.toString();
 	}
 }
 Neo4jUtil_<%=cid%> neo4jUtil_<%=cid%>=new Neo4jUtil_<%=cid%>();
@@ -185,3 +212,6 @@ try{
 %>
 <%}%>
 while (resultIterator_<%=cid%>.hasNext()) {
+<%
+    }
+%>

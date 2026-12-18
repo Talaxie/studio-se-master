@@ -91,11 +91,23 @@ if("CASSANDRA_4_0".equals(version)) {
 			mapping += "\"";
 		} else if("MANUAL".equals(mappingType)) {
 			mapping = ElementParameterParser.getValue(node,"__STMT_MAPPING__");
+		} else if("NONE".equals(mappingType) && !useHeader && !useStatement && metadata != null && !metadata.getListColumns().isEmpty()) {
+			// Without header nor mapping, dsbulk would map the fields by position to the columns of the table in their
+			// CQL order: the columns of the schema (order of the file written by tCassandraOutputBulk) are given instead.
+			List<IMetadataColumn> columns = metadata.getListColumns();
+			mapping += "\"";
+			for(int i = 0; i < columns.size(); i++) {
+				if(i > 0) {
+					mapping += ", ";
+				}
+				mapping += i + "=" + columns.get(i).getOriginalDbColumnName();
+			}
+			mapping += "\"";
 		}
 		%>
 		//Mapping is <%=mapping%>
 		<%
-		if(!"NONE".equals(mappingType) && mapping != null && !mapping.isEmpty()) {
+		if(mapping != null && !mapping.isEmpty()) {
 		%>
 			args_<%=cid%>.add("--dsbulk.schema.mapping");
 			args_<%=cid%>.add(<%=mapping%>);
@@ -131,6 +143,8 @@ if("CASSANDRA_4_0".equals(version)) {
 			args_<%=cid%>.add(<%=commentLineChar%>);
 			args_<%=cid%>.add("--dsbulk.connector.csv.escape");
 			args_<%=cid%>.add(<%=escapeChar1.replace("\\", "\\\\")%>);
+			args_<%=cid%>.add("--dsbulk.connector.csv.encoding");
+			args_<%=cid%>.add(<%=encoding%>);
 	<%
 	}
 	%>

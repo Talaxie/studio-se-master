@@ -23,20 +23,87 @@
 	    List<Map<String, String>> configuration = (List<Map<String, String>>) ElementParameterParser.getObjectValue(node, "__CONFIGURATION__");
 	%>
 		// Transform configuration to Map configuration
-		java.util.Map<String, String> config = new java.util.HashMap();
+		java.util.Map<String, String> config_<%=cid%> = new java.util.HashMap();
 	<%
 	    if (configuration != null) {
 	        for (Map<String, String> params : configuration) {
+	            String key = params.get("KEY") == null ? "" : params.get("KEY").trim();
+	            String value = params.get("VALUE") == null ? "" : params.get("VALUE").trim();
+	            // a row without a name or without a value (a new row left as it is) is skipped
+	            if (key.isEmpty() || "\"\"".equals(key) || value.isEmpty()) {
+	                continue;
+	            }
+	            // the name is a text: it is quoted here when it is not already
+	            if (!(key.length() > 1 && key.startsWith("\"") && key.endsWith("\""))) {
+	                key = "\"" + key + "\"";
+	            }
 	            %>
-	                config.put("<%=params.get("KEY")%>", <%=params.get("VALUE")%>);
+	                config_<%=cid%>.put(<%=key%>, <%=value%>);
 	            <%
 	        }
 	    }
 	%>
+		final String dbPath_<%=cid%> = <%=dbPath%>;
+		// The batch database of the connection. Its shutdown is recorded, whoever asks for it (tNeo4jClose, or a
+		// component that uses the connection and shuts the database down at its end), for the safety net below.
+		class Neo4jBatchDatabase_<%=cid%> extends org.neo4j.talend.Neo4jBatchDatabase {
+			private boolean shutdownAsked = false;
+
+			Neo4jBatchDatabase_<%=cid%>(String path, java.util.Map<String, String> configuration) {
+				super(path, configuration);
+			}
+
+			@Override
+			public synchronized void shutdown() {
+				shutdownAsked = true;
+				super.shutdown();
+			}
+
+			synchronized boolean isShutdownAsked() {
+				return shutdownAsked;
+			}
+		}
+		final Neo4jBatchDatabase_<%=cid%> neo4jBatchDatabase_<%=cid%> = new Neo4jBatchDatabase_<%=cid%>(dbPath_<%=cid%>, config_<%=cid%>);
 		// Just put the database into the global map
-		globalMap.put("neo4jBatchDatabase_<%=cid%>", new org.neo4j.talend.Neo4jBatchDatabase(<%=dbPath%>, config));
-	
-	<%	
+		globalMap.put("neo4jBatchDatabase_<%=cid%>", neo4jBatchDatabase_<%=cid%>);
+
+		// Safety net: a batch database that is not shut down loses all it received, and cannot be opened again
+		// ("Id file not properly shutdown"). When the JVM ends and nobody has shut the database down, it is done
+		// here, unless the job is still running (JVM stopped from outside): a batch database cannot be shut down
+		// while it is written.
+		final String jobClass_<%=cid%> = this.getClass().getName().replaceAll("\\$.*", "");
+		Runtime.getRuntime().addShutdownHook(new Thread("neo4jBatchDatabase shutdown <%=cid%>") {
+			@Override
+			public void run() {
+				if (neo4jBatchDatabase_<%=cid%>.isShutdownAsked()) {
+					return;
+				}
+				for (java.util.Map.Entry<Thread, StackTraceElement[]> thread : Thread.getAllStackTraces().entrySet()) {
+					if (thread.getKey().getName().startsWith("neo4jBatchDatabase shutdown ")) {
+						continue;
+					}
+					boolean inJob = false;
+					boolean inExit = false;
+					for (StackTraceElement frame : thread.getValue()) {
+						String frameClass = frame.getClassName();
+						inJob = inJob || frameClass.equals(jobClass_<%=cid%>) || frameClass.startsWith(jobClass_<%=cid%> + "$");
+						inExit = inExit || frameClass.equals("java.lang.Shutdown");
+					}
+					if (inJob && !inExit) {
+						System.err.println("<%=cid%>: the job was still running when the JVM stopped: the embedded database " + dbPath_<%=cid%> + " is not shut down, and what the job wrote in it is lost.");
+						return;
+					}
+				}
+				System.err.println("<%=cid%>: the embedded database " + dbPath_<%=cid%> + " was still open at the end of the job (no tNeo4jClose shut it down): it is shut down now.");
+				try {
+					neo4jBatchDatabase_<%=cid%>.shutdown();
+				} catch (Throwable e) {
+					System.err.println("<%=cid%>: the embedded database " + dbPath_<%=cid%> + " could not be shut down: " + e);
+				}
+			}
+		});
+
+	<%
 	} else {
 	    if("NEO4J_3_2_X".equals(dbVersion)){
             String serverUrl = ElementParameterParser.getValue(node, "__SERVER_URL__");

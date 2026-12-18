@@ -20,18 +20,21 @@
     String cid = node.getUniqueName();	
     
     String query = ElementParameterParser.getValue(node, "__QUERY__");
-    query = query.replaceAll("\n"," ");
-    query = query.replaceAll("\r"," ");
+    // the line breaks of the query are kept (written \n in the text): a // comment ends with its line
+    query = NodeUtil.replaceCRLFInMEMO_SQL(query);
     List<Map<String, String>> listParameters = (List<Map<String, String>>) ElementParameterParser.getObjectValue(node, "__PARAMETERS__");
-    boolean dieOnError = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));   
-    String commitEvery = ElementParameterParser.getValue(node, "__COMMIT_EVERY__"); 
+    boolean dieOnError = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));
+    String commitEvery = ElementParameterParser.getValue(node, "__COMMIT_EVERY__");
 
     boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
     String dbVersion = ElementParameterParser.getValue(node,"__DB_VERSION__");
+    // no connection selected, or an embedded one: the begin part only stops the job (see tNeo4jRow_begin)
+    boolean connectionError = false;
 	if(useExistingConnection){
 	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
         INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
         dbVersion = ElementParameterParser.getValue(connectionNode, "__DB_VERSION__");
+        connectionError = connectionNode == null || ("NEO4J_3_2_X".equals(dbVersion) && !"true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__")));
     }
 
     List<IMetadataColumn> columnList = null;
@@ -49,11 +52,16 @@
     String incomingConnName = null;
     String outgoingConnName = null;
     
-    if (inputs.size() > 0) {
-    	IConnection in = inputs.get(0);
-    	incomingConnName = in.getName();
+    // only a data link brings a row: an Iterate link or a trigger has no column to give
+    IConnection dataInput = null;
+    for (IConnection in : inputs) {
+    	if (in.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+    		dataInput = in;
+    		incomingConnName = in.getName();
+    		break;
+    	}
     }
-    
+
     if (outputs.size() > 0) {
     	IConnection out = outputs.get(0);
     	outgoingConnName = out.getName();
@@ -76,34 +84,126 @@
 	if ((metadatas!=null)&&(metadatas.size()>0)) {
 		IMetadataTable metadata = metadatas.get(0);
 		if (metadata!=null) {
-			List< ? extends IConnection> conns = node.getIncomingConnections();
 			columnList = metadata.getListColumns();
-			if(conns != null && conns.size()>0){
-				IConnection conn = conns.get(0);
-				if (conn.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
-					incomingConnName = conn.getName();
-					IMetadataTable inputMetadataTable = conn.getMetadataTable();
-					for (IMetadataColumn inputCol : inputMetadataTable.getListColumns()) {
-						inputCols.add(inputCol.getLabel());
-					}
+			if (dataInput != null) {
+				IMetadataTable inputMetadataTable = dataInput.getMetadataTable();
+				for (IMetadataColumn inputCol : inputMetadataTable.getListColumns()) {
+					inputCols.add(inputCol.getLabel());
 				}
 			}
 		}
 	}
+    if (connectionError) {
+        // nothing to run
+    } else {
     %>
     java.util.Map<String, Object> parameters_<%=cid%> = new java.util.HashMap<String, Object>();
     <%
+    // The value of a parameter is a column of the input row: without a data link (component alone, or after an
+    // Iterate link) the table has no row to read and is left out.
+    if (incomingConnName != null && listParameters != null) {
     for (Map<String, String> parameter : listParameters) {
+    	String parameterValue = parameter.get("PARAMETER_VALUE");
+    	if (parameterValue == null || parameterValue.trim().isEmpty()) {
+    		continue;
+    	}
     	%>
-    	parameters_<%=cid%>.put(<%=parameter.get("PARAMETER_NAME")%>, <%=incomingConnName%>.<%=parameter.get("PARAMETER_VALUE")%>);
+    	parameters_<%=cid%>.put(<%=parameter.get("PARAMETER_NAME")%>, <%=incomingConnName%>.<%=parameterValue%>);
     	<%
-    }   
+    }
+    }
     if("NEO4J_3_2_X".equals(dbVersion)){
     %>
-    org.neo4j.driver.v1.StatementResult result_<%=cid%> = null;
     try{
-        result_<%=cid%> = transaction_<%=cid%>.run(<%=query%>, parameters_<%=cid%>);
-    
+        org.neo4j.driver.v1.StatementResult result_<%=cid%> = transaction_<%=cid%>.run(<%=query%>, parameters_<%=cid%>);
+        globalMap.put("<%=cid %>_StatementResult", result_<%=cid%>);
+        // consume() waits for the answer of the server: an error of the statement comes out here, for this row
+        org.neo4j.driver.v1.summary.SummaryCounters sc_<%=cid%> = result_<%=cid%>.consume().counters();
+        uncommittedCounters_<%=cid%>[0] += sc_<%=cid%>.nodesCreated();
+        uncommittedCounters_<%=cid%>[1] += sc_<%=cid%>.relationshipsCreated();
+        uncommittedCounters_<%=cid%>[2] += sc_<%=cid%>.propertiesSet();
+        uncommittedCounters_<%=cid%>[3] += sc_<%=cid%>.nodesDeleted();
+        uncommittedCounters_<%=cid%>[4] += sc_<%=cid%>.relationshipsDeleted();
+        uncommitted_<%=cid%>++;
+    } catch (Exception e_<%=cid%>) {
+    	globalMap.put("<%=cid%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+    	<%
+    	if (dieOnError) {
+    		%>
+    		throw(e_<%=cid%>);
+    		<%
+    	} else {
+    		if (rejectConnName != null && rejectColumnList != null && rejectColumnList.size() > 0) {
+    			%>
+    			<%=rejectConnName%> = new <%=rejectConnName%>Struct();
+    			<%
+    			if (incomingConnName != null) {
+    				for (IMetadataColumn column : columnList) {
+    					if (inputCols.contains(column.getLabel())) {
+    					%>
+    					<%=rejectConnName%>.<%=column.getLabel()%> = <%=incomingConnName%>.<%=column.getLabel()%>;
+    					<%
+    					}
+    				}
+    			}
+    			%>
+    			<%=rejectConnName%>.errorMessage = e_<%=cid%>.getMessage() + " - Line: " + tos_count_<%=node.getUniqueName()%>;
+    			<%
+    		} else {
+    			%>
+    			System.err.println(e_<%=cid%>.getMessage());
+    			<%
+    		}
+    		%>
+    		// Neo4j has rolled the transaction back, with the statements run since the last commit: a new one starts
+    		if (uncommitted_<%=cid%> > 0) {
+    			System.err.println("<%=cid%>: the transaction is rolled back: " + uncommitted_<%=cid%> + " statement(s) run since the last commit are lost too.");
+    		}
+    		try {
+    			transaction_<%=cid%>.failure();
+    			transaction_<%=cid%>.close();
+    		} catch (Exception rollbackError_<%=cid%>) {
+    			// already rolled back by the server
+    		}
+    		transaction_<%=cid%> = session_<%=cid%>.beginTransaction();
+    		uncommitted_<%=cid%> = 0;
+    		uncommittedCounters_<%=cid%> = new long[5];
+    		<%
+    	}
+    	%>
+    }
+
+	counter_<%=cid%>++;
+
+	if (commitEvery_<%=cid%> > 0 && counter_<%=cid%> % commitEvery_<%=cid%> == 0) {
+		try {
+			transaction_<%=cid%>.success();
+			transaction_<%=cid%>.close();
+			nbNodeInserted_<%=cid%> += uncommittedCounters_<%=cid%>[0];
+			nbRelationshipInserted_<%=cid%> += uncommittedCounters_<%=cid%>[1];
+			nbPropertiesUpdated_<%=cid%> += uncommittedCounters_<%=cid%>[2];
+			nbNodeDeleted_<%=cid%> += uncommittedCounters_<%=cid%>[3];
+			nbRelationshipDeleted_<%=cid%> += uncommittedCounters_<%=cid%>[4];
+		} catch (Exception e_<%=cid%>) {
+			// an error only found at the commit (a deleted node that still has relationships...): nothing of the transaction is kept
+			globalMap.put("<%=cid%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+			<%
+			if (dieOnError) {
+				%>
+				throw(e_<%=cid%>);
+				<%
+			} else {
+				%>
+				System.err.println(e_<%=cid%>.getMessage());
+				System.err.println("<%=cid%>: the commit failed: the " + uncommitted_<%=cid%> + " statement(s) of the transaction are lost.");
+				<%
+			}
+			%>
+		}
+		transaction_<%=cid%> = session_<%=cid%>.beginTransaction();
+		uncommitted_<%=cid%> = 0;
+		uncommittedCounters_<%=cid%> = new long[5];
+	}
     <%} else {%>
 	org.neo4j.cypher.ExecutionResult result_<%=cid%> = null;
     try {
@@ -113,7 +213,6 @@
     	if(queryEngine_<%=cid%>!=null){
     		queryEngine_<%=cid%>.query(<%=query%>, parameters_<%=cid%>);
     	}
-    <%}%>
     } catch (Exception e_<%=cid%>) {
     	<%
     	if (dieOnError) {
@@ -145,20 +244,6 @@
     	}
     	%>
     }
-    <%
-        if("NEO4J_3_2_X".equals(dbVersion)){
-    %>
-    if(result_<%=cid%>!=null) {
-        globalMap.put("<%=cid %>_StatementResult", result_<%=cid%>);
-    	org.neo4j.driver.v1.summary.SummaryCounters sc_<%=cid%> = result_<%=cid%>.consume().counters();
-        nbNodeInserted_<%=cid%> += sc_<%=cid%>.nodesCreated();
-        nbRelationshipInserted_<%=cid%> += sc_<%=cid%>.relationshipsCreated();
-        nbPropertiesUpdated_<%=cid%> += sc_<%=cid%>.propertiesSet();
-        nbNodeDeleted_<%=cid%> += sc_<%=cid%>.nodesDeleted();
-        nbRelationshipDeleted_<%=cid%> += sc_<%=cid%>.relationshipsDeleted();
-        
-    }
-    <%} else {%>
 
 	if(result_<%=cid%>!=null) {
 		nbNodeInserted_<%=cid%> += result_<%=cid%>.queryStatistics().nodesCreated();
@@ -178,19 +263,12 @@
 	    }
 	    %>
 	}
-		
-	<%}%>
-	
+
+
 	counter_<%=cid%>++;
 
 	if (counter_<%=cid%> % Long.parseLong(<%=commitEvery%>) == 0) {
 	    <%
-	    if ("NEO4J_3_2_X".equals(dbVersion)) {%>
-	    	transaction_<%=cid%>.success();
-	    	transaction_<%=cid%>.close();
-	    	transaction_<%=cid%> = session_<%=cid%>.beginTransaction();
-	    	
-	    <%}else {
 	    	if ("NEO4J_1_X_X".equals(dbVersion)) {
             %>
             tx_<%=cid%>.success();
@@ -226,5 +304,6 @@
         %>
 
 		 tx_<%=cid%> = databaseService_<%=cid%>.beginTx();
-		 <%}%>
 	}
+    <%}
+    }%>

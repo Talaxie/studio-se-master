@@ -39,6 +39,30 @@ if ((metadatas!=null) && (metadatas.size() > 0)) {
         scanner_<%=cid %>.close();
     }
 <%
+if("true".equals(useExistingConn)){
+    // Talaxie: with the HBase 2 API and MapR-DB namespace mappings, the component opened its own connection
+    // (otherwise it uses the connection of the tHBaseConnection, closed by the tHBaseClose).
+    INode existingNode = ElementParameterParser.getLinkedNodeValue(node, "__CONNECTION__");
+    String existingDistribution = ElementParameterParser.getValue(existingNode, "__DISTRIBUTION__");
+    boolean useTableNsMapping = "true".equals(ElementParameterParser.getValue(node, "__SET_TABLE_NS_MAPPING__"))
+        && !"".equals(ElementParameterParser.getValue(node, "__TABLE_NS_MAPPING__"));
+    try {
+        org.talend.hadoop.distribution.component.HBaseComponent existingDistrib = (org.talend.hadoop.distribution.component.HBaseComponent) org.talend.hadoop.distribution.DistributionFactory.buildDistribution(existingDistribution, ElementParameterParser.getValue(existingNode, "__HBASE_VERSION__"));
+        boolean hbase2Api = "SPARK".equals(existingDistribution) ? "HBASE_2".equals(ElementParameterParser.getValue(existingNode, "__HBASE_API_VERSION__")) : existingDistrib.doSupportHBase2x();
+        if (hbase2Api && existingDistrib.doSupportMapRDB() && useTableNsMapping) {
+%>
+    if(connection_<%=cid %>!=null){
+        connection_<%=cid %>.close();
+    }
+<%
+        }
+    } catch (java.lang.Exception e) {
+        e.printStackTrace();
+        return "";
+    }
+}
+%>
+<%
 //use local connection
 if(!"true".equals(useExistingConn)){
     String distribution = ElementParameterParser.getValue(node,"__DISTRIBUTION__");

@@ -72,6 +72,7 @@ skeleton="../templates/db_output_bulk.skeleton"
     String driverClass = null;
     String jdbcUrl  = null;
     String dbuser = null;
+    String dbproperties = null;
     boolean useExistingConn = false;
     boolean dryRun = false;
     boolean autoWrapColumnName = false;
@@ -82,6 +83,7 @@ skeleton="../templates/db_output_bulk.skeleton"
             driverClass = ElementParameterParser.getValue(previousNode, "__DRIVER_CLASS__");
             jdbcUrl = ElementParameterParser.getValue(previousNode, "__URL__");
             dbuser = ElementParameterParser.getValue(previousNode, "__USER__");
+            dbproperties = ElementParameterParser.getValue(previousNode, "__PROPERTIES__");
             useExistingConn = ("true").equals(ElementParameterParser.getValue(previousNode, "__USE_EXISTING_CONNECTION__"));
         }
         autoWrapColumnName = "true".equals(ElementParameterParser.getValue(previousNode, "__ACTIVE_DATABASE_DELIMITED_IDENTIFIERS__"));
@@ -169,7 +171,34 @@ skeleton="../templates/db_output_bulk.skeleton"
            java.sql.Connection conn_<%=cid%> = null;
 <%
            log4jCodeGenerateUtil.debugConnectionParams(node);
-            log4jCodeGenerateUtil.connect(node);
+           if(dbproperties != null && !("\"\"").equals(dbproperties.trim()) && !("").equals(dbproperties.trim())) {
+               // Additional JDBC parameters of the map ("key=value;key2=value2", or separated by "&"):
+               // given to the driver as connection properties, whatever the database.
+               log4jCodeGenerateUtil.beforeComponentProcess(node);
+               log4jCodeGenerateUtil.connect_begin();
+%>
+           java.util.Properties properties_<%=cid%> = new java.util.Properties();
+           String dbProperties_<%=cid%> = <%=dbproperties%>;
+           if (dbProperties_<%=cid%> != null) {
+               for (String property_<%=cid%> : dbProperties_<%=cid%>.split("[;&]")) {
+                   int equals_<%=cid%> = property_<%=cid%>.indexOf('=');
+                   if (equals_<%=cid%> > 0) {
+                       properties_<%=cid%>.setProperty(property_<%=cid%>.substring(0, equals_<%=cid%>).trim(), property_<%=cid%>.substring(equals_<%=cid%> + 1).trim());
+                   }
+               }
+           }
+           if (dbUser_<%=cid%> != null) {
+               properties_<%=cid%>.setProperty("user", dbUser_<%=cid%>);
+           }
+           if (dbPwd_<%=cid%> != null) {
+               properties_<%=cid%>.setProperty("password", dbPwd_<%=cid%>);
+           }
+           conn_<%=cid%> = java.sql.DriverManager.getConnection(url_<%=cid%>, properties_<%=cid%>);
+<%
+               log4jCodeGenerateUtil.connect_end();
+           } else {
+               log4jCodeGenerateUtil.connect(node);
+           }
         }
     }
     List<IMetadataColumn> columnList = null;
@@ -211,7 +240,7 @@ skeleton="../templates/db_output_bulk.skeleton"
                 columnName = ColumnHelper.wrapColumnNameByDoubleQuoteIfNecessary(autoWrapColumnName, "", columnName, "");
             }
             
-          boolean isUpdateColumn = "true".equals(setColumns.get(counterOuter).get("UPDATE_COLUMN"));
+          boolean isUpdateColumn = setColumns == null || counterOuter >= setColumns.size() || "true".equals(setColumns.get(counterOuter).get("UPDATE_COLUMN"));
           insertColName.append(columnName).append(suffix);
           if (isUpdate && isUpdateColumn) {
             updateSetStmt.add(columnName+"=(\"+select_query_"+ cid +".replaceFirst(java.util.regex.Pattern.quote(selectQueryColumnsName_"+ cid +"),routines.system.StringUtils.splitSQLColumns(selectQueryColumnsName_"+ cid +")[ "+ counterOuter + "])+\")");
@@ -310,14 +339,17 @@ skeleton="../templates/db_output_bulk.skeleton"
     	}
 %>
 
+        <%
+    }
+%>
         int nb_line_<%=cid%> = 0;
         int nb_line_updated_<%=cid%> = 0;
         int nb_line_inserted_<%=cid%> = 0;
         int nb_line_deleted_<%=cid%> = 0;
-        <%
-    }
-
-    if(tableName != null && columnList != null){
+        java.sql.PreparedStatement pstmt_<%=cid %> = null;
+        try {
+<%
+    if(tableName != null && columnList != null && columnList.size() > 0){
 
         {//use the block to limit the code scope for table action
             Manager manager = null;
@@ -340,7 +372,7 @@ skeleton="../templates/db_output_bulk.skeleton"
         %>
         System.out.println("Inserting with : \n" + insertQuery_<%=cid %> + "\n");
         <%log4jCodeGenerateUtil.logInfo(node,"info",cid+" - Executing SQL:\"+insertQuery_"+ cid +"+\"");%>
-        java.sql.PreparedStatement pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(insertQuery_<%=cid %>);
+        pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(insertQuery_<%=cid %>);
         nb_line_inserted_<%=cid%> = pstmt_<%=cid %>.executeUpdate();
         <%log4jCodeGenerateUtil.logInfo(node,"info",cid+" - Executed successfully.");%>
         System.out.println("--> " + nb_line_inserted_<%=cid%> + " rows inserted. \n");
@@ -350,7 +382,7 @@ skeleton="../templates/db_output_bulk.skeleton"
     	%>
         System.out.println("Updating with : \n" + updateQuery_<%=cid %>.toString() +"\n");
         <%log4jCodeGenerateUtil.logInfo(node,"info",cid+" - Executing SQL:\"+updateQuery_"+ cid +"+\"");%>
-        java.sql.PreparedStatement pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(updateQuery_<%=cid %>.toString());
+        pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(updateQuery_<%=cid %>.toString());
         nb_line_updated_<%=cid%> = pstmt_<%=cid %>.executeUpdate();
         <%log4jCodeGenerateUtil.logInfo(node,"info",cid+" - Executed successfully.");%>
     	System.out.println("--> " + nb_line_updated_<%=cid%> + " rows updated. \n");
@@ -360,7 +392,7 @@ skeleton="../templates/db_output_bulk.skeleton"
 		%>
     	System.out.println("Deleting with : \n" + deleteQuery_<%=cid %>.toString() +"\n");
 		<%log4jCodeGenerateUtil.logInfo(node,"info",cid+" - Executing SQL:\"+deleteQuery_"+ cid +"+\"");%>
-		java.sql.PreparedStatement pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(deleteQuery_<%=cid %>.toString());
+		pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(deleteQuery_<%=cid %>.toString());
 		nb_line_deleted_<%=cid%> = pstmt_<%=cid %>.executeUpdate();
 		<%log4jCodeGenerateUtil.logInfo(node,"info",cid+" - Executed successfully.");%>
     	System.out.println("--> " + nb_line_deleted_<%=cid%> + " rows deleted. \n");
@@ -371,6 +403,22 @@ skeleton="../templates/db_output_bulk.skeleton"
 	}
 	// END
 	%>
+        } catch (java.lang.Throwable e_<%=cid%>) {
+            // Close the statement and the component's own connection on error too, without hiding the error.
+            if (pstmt_<%=cid %> != null) {
+                try { pstmt_<%=cid %>.close(); } catch (java.sql.SQLException ignored_<%=cid%>) { }
+            }
+<%
+    if(!dryRun && !useExistingConn) {
+%>
+            if (conn_<%=cid%> != null) {
+                try { conn_<%=cid%>.close(); } catch (java.sql.SQLException ignored_<%=cid%>) { }
+            }
+<%
+    }
+%>
+            throw e_<%=cid%>;
+        }
 
     <%
     if(!dryRun && !useExistingConn) {

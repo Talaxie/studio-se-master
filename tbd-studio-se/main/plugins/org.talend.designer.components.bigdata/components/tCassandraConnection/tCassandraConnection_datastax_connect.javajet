@@ -5,14 +5,18 @@
 	String host = ElementParameterParser.getValue(node,"__HOST__");
 	String port = ElementParameterParser.getValue(node,"__PORT__");
 	String dataCenter = ElementParameterParser.getValue(node,"__DATACENTER__");
-	
+
 	String userName = ElementParameterParser.getValue(node, "__USERNAME__");
 	String passWord = ElementParameterParser.getPasswordValue(node, "__PASSWORD__");
 	boolean authentication = ElementParameterParser.getBooleanValue(node, "__REQUIRED_AUTHENTICATION__");
 	INode sslNode = ElementParameterParser.getLinkedNodeValue(node, "__HTTPS_SETTING__");
 	SSL_HELPER sslHelper = new SSL_HELPER(sslNode);
-	boolean useSSL = ElementParameterParser.getBooleanValue(node, "__USE_HTTPS__") && sslHelper.useHTTPS();
-	if(useSSL){
+	// "Use SSL" without a tSetKeystore: default SSL context of the JVM (javax.net.ssl.* properties, else cacerts)
+	// and server name checked, as the driver does by default.
+	boolean useSSL = ElementParameterParser.getBooleanValue(node, "__USE_HTTPS__");
+	boolean useKeystoreNode = useSSL && sslHelper.useHTTPS();
+	boolean verifyHostname = !useKeystoreNode || sslHelper.needVerifyHostname();
+	if(useKeystoreNode){
 	%>
 		javax.net.ssl.KeyManagerFactory kmf_<%=cid%> = null;
 		<%if(sslHelper.needKS()){%>
@@ -21,7 +25,7 @@
 			kmf_<%=cid%> = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
 			kmf_<%=cid%>.init(ks_<%=cid%>, <%=sslHelper.getKSPwd()%>.toCharArray());
 		<%}%>
-		
+
 		javax.net.ssl.TrustManagerFactory tmf_<%=cid%> = null;
 		<%if(sslHelper.needTrustStore()){%>
 			java.security.KeyStore ts_<%=cid%> = java.security.KeyStore.getInstance("<%=sslHelper.getTSType()%>");
@@ -29,23 +33,39 @@
 			tmf_<%=cid%> = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
 			tmf_<%=cid%>.init(ts_<%=cid%>);
 		<%}%>
-		
+
 		javax.net.ssl.SSLContext sslContext_<%=cid%> = javax.net.ssl.SSLContext.getInstance("TLS");
 		sslContext_<%=cid%>.init(kmf_<%=cid%> == null ? null : kmf_<%=cid%>.getKeyManagers(), tmf_<%=cid%> == null ? null : tmf_<%=cid%>.getTrustManagers(), new java.security.SecureRandom());
 	<%
+	} else if(useSSL){
+	%>
+		javax.net.ssl.SSLContext sslContext_<%=cid%> = javax.net.ssl.SSLContext.getDefault();
+	<%
 	}
 	if("CASSANDRA_4_0".equals(dbVersion_connection)) {
-	
+
 		boolean dataCenterIsSet = dataCenter!=null && !"".equals(dataCenter) && !"\"\"".equals(dataCenter);
 	%>
-		java.util.List<java.net.InetSocketAddress> contactPoints = new java.util.ArrayList<>();
-	
-    	for(String host : <%=host%>.split(",")) {
-    		contactPoints.add(java.net.InetSocketAddress.createUnresolved(host, Integer.parseInt(<%=port%>)));
+		java.util.List<java.net.InetSocketAddress> contactPoints_<%=cid%> = new java.util.ArrayList<>();
+		// Port given as text or as a number
+		int port_<%=cid%> = Integer.parseInt(String.valueOf(<%=port%>).trim());
+    	for(String host_<%=cid%> : (<%=host%>).split(",")) {
+    		host_<%=cid%> = host_<%=cid%>.trim();
+    		if(host_<%=cid%>.isEmpty()) {
+    			continue;
+    		}
+    		int hostPort_<%=cid%> = port_<%=cid%>;
+    		// host:port (a single colon: an IPv6 address keeps the port of the component)
+    		int colon_<%=cid%> = host_<%=cid%>.indexOf(':');
+    		if(colon_<%=cid%> > 0 && colon_<%=cid%> == host_<%=cid%>.lastIndexOf(':')) {
+    			hostPort_<%=cid%> = Integer.parseInt(host_<%=cid%>.substring(colon_<%=cid%> + 1).trim());
+    			host_<%=cid%> = host_<%=cid%>.substring(0, colon_<%=cid%>).trim();
+    		}
+    		contactPoints_<%=cid%>.add(java.net.InetSocketAddress.createUnresolved(host_<%=cid%>, hostPort_<%=cid%>));
     	}
-    	
+
     	com.datastax.oss.driver.api.core.CqlSession connection_<%=cid%> = com.datastax.oss.driver.api.core.CqlSession.builder()
-    																.addContactPoints(contactPoints)
+    																.addContactPoints(contactPoints_<%=cid%>)
     																<%
     																if(dataCenterIsSet) {
     																%>
@@ -61,11 +81,29 @@
     																}
     																if(useSSL){
     																%>
-    																	.withSslContext(sslContext_<%=cid%>)
+    																	.withSslEngineFactory(new com.datastax.oss.driver.api.core.ssl.ProgrammaticSslEngineFactory(sslContext_<%=cid%>, null, <%=verifyHostname%>))
     																<%
     																}
     																%>
     																.build();
+		<%
+		if(dataCenterIsSet) {
+		%>
+		{
+			// Unknown local datacenter: the session would send every request to no node
+			java.util.Set<String> datacenters_<%=cid%> = new java.util.TreeSet<String>();
+			for(com.datastax.oss.driver.api.core.metadata.Node node_<%=cid%> : connection_<%=cid%>.getMetadata().getNodes().values()) {
+				if(node_<%=cid%>.getDatacenter() != null) {
+					datacenters_<%=cid%>.add(node_<%=cid%>.getDatacenter());
+				}
+			}
+			String localDatacenter_<%=cid%> = <%=dataCenter%>;
+			if(!datacenters_<%=cid%>.isEmpty() && !datacenters_<%=cid%>.contains(localDatacenter_<%=cid%>)) {
+				connection_<%=cid%>.close();
+				throw new IllegalStateException("Unknown local datacenter \"" + localDatacenter_<%=cid%> + "\": datacenters of the cluster are " + datacenters_<%=cid%>);
+			}
+		}
 	<%
+		}
 	}
 	%>

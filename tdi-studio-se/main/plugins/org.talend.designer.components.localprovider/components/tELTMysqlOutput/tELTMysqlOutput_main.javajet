@@ -132,6 +132,11 @@ imports="
 %>
 
 	java.sql.PreparedStatement pstmt_<%=cid %> =null;
+	int nb_line_<%=cid%> = 0;
+	int nb_line_updated_<%=cid%> = 0;
+	int nb_line_inserted_<%=cid%> = 0;
+	int nb_line_deleted_<%=cid%> = 0;
+	try {
 
 <%
 
@@ -318,17 +323,11 @@ imports="
 			}
 %>
 			pstmt_<%=cid %> = conn_<%=cid%>.prepareStatement(deleteQuery_<%=cid %>.toString());
-<%		
-		}
-%>
-	int nb_line_<%=cid%> = 0;
-	int nb_line_updated_<%=cid%> = 0;
-	int nb_line_inserted_<%=cid%> = 0;
-	int nb_line_deleted_<%=cid%> = 0;
 <%
-	
+		}
+
 }
-		if(dbtable != null && columnList != null){
+		if(dbtable != null && columnList != null && columnList.size() > 0){
 			if(("INSERT").equals(dataAction)){
 %>
 		System.out.println("Inserting with : \n" + insertQuery_<%=cid %> + "\n");
@@ -360,7 +359,26 @@ imports="
 
 %>
 
-	pstmt_<%=cid %>.close();
+	} catch (java.lang.Throwable e_<%=cid%>) {
+		// Close the statement and the component's own connection on error too, without hiding the error.
+		if (pstmt_<%=cid %> != null) {
+			try { pstmt_<%=cid %>.close(); } catch (java.sql.SQLException ignored_<%=cid%>) { }
+		}
+<%
+		if(!useExistingConn) {
+%>
+		if (conn_<%=cid%> != null) {
+			try { conn_<%=cid%>.close(); } catch (java.sql.SQLException ignored_<%=cid%>) { }
+		}
+<%
+		}
+%>
+		throw e_<%=cid%>;
+	}
+
+	if (pstmt_<%=cid %> != null) {
+		pstmt_<%=cid %>.close();
+	}
 
 <%
 		if(!useExistingConn) {

@@ -61,21 +61,23 @@
 			String nullablePostfix = "]";
 
 			if(hiveTypeToAvroType == null) {
+				// Primitive Hive types and their Avro types, as Hive's AvroSerDe writes them (TypeInfoToSchema).
+				// DECIMAL, CHAR, VARCHAR, ARRAY, MAP and STRUCT are handled by avroTypeOf.
 				hiveTypeToAvroType = new java.util.HashMap<String,String>();
-				hiveTypeToAvroType.put("SMALLINT","int");
-				hiveTypeToAvroType.put("FLOAT","float");
-				hiveTypeToAvroType.put("DOUBLE","double");
-				hiveTypeToAvroType.put("BIGINT","long");
-				hiveTypeToAvroType.put("INT","int");
-				hiveTypeToAvroType.put("TINYINT","int");
-				hiveTypeToAvroType.put("STRING","string");
-				hiveTypeToAvroType.put("BOOLEAN","boolean");
-				hiveTypeToAvroType.put("STRUCT","record");
-				hiveTypeToAvroType.put("MAP","map");
-				hiveTypeToAvroType.put("ARRAY","list");
-				hiveTypeToAvroType.put("TIMESTAMP","long");
+				hiveTypeToAvroType.put("TINYINT", quote + "int" + quote);
+				hiveTypeToAvroType.put("SMALLINT", quote + "int" + quote);
+				hiveTypeToAvroType.put("INT", quote + "int" + quote);
+				hiveTypeToAvroType.put("INTEGER", quote + "int" + quote);
+				hiveTypeToAvroType.put("BIGINT", quote + "long" + quote);
+				hiveTypeToAvroType.put("FLOAT", quote + "float" + quote);
+				hiveTypeToAvroType.put("DOUBLE", quote + "double" + quote);
+				hiveTypeToAvroType.put("STRING", quote + "string" + quote);
+				hiveTypeToAvroType.put("BOOLEAN", quote + "boolean" + quote);
+				hiveTypeToAvroType.put("BINARY", quote + "bytes" + quote);
+				hiveTypeToAvroType.put("DATE", "{" + quote + "type" + quote + " : " + quote + "int" + quote + ", " + quote + "logicalType" + quote + " : " + quote + "date" + quote + "}");
+				hiveTypeToAvroType.put("TIMESTAMP", "{" + quote + "type" + quote + " : " + quote + "long" + quote + ", " + quote + "logicalType" + quote + " : " + quote + "timestamp-millis" + quote + "}");
 			}
-		
+
 			index++;
 		
 			int count = 0;
@@ -96,17 +98,26 @@
                 hiveType = metadataColumn.getType();
             }
             
-            String avroType = hiveTypeToAvroType.get(hiveType);
-            
+            // Avro type of the Hive type, as Hive's AvroSerDe writes it (TypeInfoToSchema).
+            String avroType = avroTypeOf(hiveType, metadataColumn.getLength(), metadataColumn.getPrecision(), quote);
+            if (avroType == null) {
+%>
+                if (true) {
+                    throw new java.lang.UnsupportedOperationException("<%=cid%>: column <%=metadataColumn.getLabel()%>: the Hive type <%=hiveType == null ? "" : hiveType.replace("\\", "\\\\").replace("\"", "\\\"")%> has no Avro type (ARRAY, MAP and STRUCT need their element types, for example ARRAY<STRING>).");
+                }
+<%
+                avroType = quote + "null" + quote;
+            }
+
             schemaBuilder.append(quote).append("type").append(quote);
             schemaBuilder.append(" : ");
-             
+
             if (metadataColumn.isNullable()) {
             	schemaBuilder.append(nullablePrefix);
             }
 
-       		schemaBuilder.append(quote).append(avroType).append(quote);
-        	
+       		schemaBuilder.append(avroType);
+
             if (metadataColumn.isNullable()) {
             	schemaBuilder.append(nullablePostfix);
             }
@@ -147,6 +158,165 @@
 			}
 		}
 	
+		int avroRecordCount = 0;
+
+		// Avro type of a Hive type of the schema, null if there is none (unknown type, ARRAY / MAP / STRUCT without
+		// their element types). The length and precision of the column apply to a bare DECIMAL, CHAR or VARCHAR, as in
+		// generateColumnsSQL; types with parameters (DECIMAL(12,3), ARRAY<STRING>...) are read as Hive reads them.
+		String avroTypeOf(String hiveType, Integer length, Integer precision, String quote) {
+			if(hiveType == null || hiveType.trim().length() == 0) {
+				return null;
+			}
+			String type = hiveType.trim();
+			String upper = type.toUpperCase();
+			if("DECIMAL".equals(upper) || "NUMERIC".equals(upper)) {
+				boolean sized = length != null && precision != null;
+				return avroDecimal(sized ? length.intValue() : 10, sized ? precision.intValue() : 0, quote);
+			}
+			if("VARCHAR".equals(upper) || "VARCHAR2".equals(upper) || "CHAR".equals(upper)) {
+				return avroString("CHAR".equals(upper) ? "char" : "varchar", length, quote);
+			}
+			int[] at = new int[] {0};
+			String avroType = parseAvroType(type, at, quote);
+			skipSpaces(type, at);
+			return at[0] == type.length() ? avroType : null;
+		}
+
+		String avroDecimal(int precision, int scale, String quote) {
+			return "{" + quote + "type" + quote + " : " + quote + "bytes" + quote + ", " + quote + "logicalType" + quote + " : " + quote + "decimal" + quote
+				+ ", " + quote + "precision" + quote + " : " + precision + ", " + quote + "scale" + quote + " : " + scale + "}";
+		}
+
+		String avroString(String logicalType, Integer length, String quote) {
+			if(length == null) {
+				return quote + "string" + quote;
+			}
+			return "{" + quote + "type" + quote + " : " + quote + "string" + quote + ", " + quote + "logicalType" + quote + " : " + quote + logicalType + quote
+				+ ", " + quote + "maxLength" + quote + " : " + length + "}";
+		}
+
+		String avroNullable(String avroType, String quote) {
+			return "[ " + quote + "null" + quote + ", " + avroType + "]";
+		}
+
+		void skipSpaces(String s, int[] at) {
+			while(at[0] < s.length() && Character.isWhitespace(s.charAt(at[0]))) {
+				at[0]++;
+			}
+		}
+
+		String readName(String s, int[] at) {
+			skipSpaces(s, at);
+			int start = at[0];
+			while(at[0] < s.length() && (Character.isLetterOrDigit(s.charAt(at[0])) || s.charAt(at[0]) == '_')) {
+				at[0]++;
+			}
+			return s.substring(start, at[0]);
+		}
+
+		boolean expect(String s, int[] at, char c) {
+			skipSpaces(s, at);
+			if(at[0] < s.length() && s.charAt(at[0]) == c) {
+				at[0]++;
+				return true;
+			}
+			return false;
+		}
+
+		Integer readNumber(String s, int[] at) {
+			String n = readName(s, at);
+			try {
+				return Integer.valueOf(n);
+			} catch(NumberFormatException e) {
+				return null;
+			}
+		}
+
+		// Reads one Hive type at at[0]; element types of ARRAY, MAP and STRUCT are nullable, as Hive writes them.
+		String parseAvroType(String s, int[] at, String quote) {
+			String name = readName(s, at).toUpperCase();
+			if("DECIMAL".equals(name) || "NUMERIC".equals(name)) {
+				int precision = 10;
+				int scale = 0;
+				if(expect(s, at, '(')) {
+					Integer p = readNumber(s, at);
+					if(p == null) {
+						return null;
+					}
+					precision = p.intValue();
+					if(expect(s, at, ',')) {
+						Integer sc = readNumber(s, at);
+						if(sc == null) {
+							return null;
+						}
+						scale = sc.intValue();
+					}
+					if(!expect(s, at, ')')) {
+						return null;
+					}
+				}
+				return avroDecimal(precision, scale, quote);
+			}
+			if("VARCHAR".equals(name) || "CHAR".equals(name)) {
+				Integer n = null;
+				if(expect(s, at, '(')) {
+					n = readNumber(s, at);
+					if(n == null || !expect(s, at, ')')) {
+						return null;
+					}
+				}
+				return avroString("CHAR".equals(name) ? "char" : "varchar", n, quote);
+			}
+			if("ARRAY".equals(name)) {
+				if(!expect(s, at, '<')) {
+					return null;
+				}
+				String items = parseAvroType(s, at, quote);
+				if(items == null || !expect(s, at, '>')) {
+					return null;
+				}
+				return "{" + quote + "type" + quote + " : " + quote + "array" + quote + ", " + quote + "items" + quote + " : " + avroNullable(items, quote) + "}";
+			}
+			if("MAP".equals(name)) {
+				// Avro map keys are strings: Hive refuses other key types.
+				if(!expect(s, at, '<') || !"STRING".equals(readName(s, at).toUpperCase()) || !expect(s, at, ',')) {
+					return null;
+				}
+				String values = parseAvroType(s, at, quote);
+				if(values == null || !expect(s, at, '>')) {
+					return null;
+				}
+				return "{" + quote + "type" + quote + " : " + quote + "map" + quote + ", " + quote + "values" + quote + " : " + avroNullable(values, quote) + "}";
+			}
+			if("STRUCT".equals(name)) {
+				if(!expect(s, at, '<')) {
+					return null;
+				}
+				StringBuilder fields = new StringBuilder();
+				do {
+					String field = readName(s, at);
+					if(field.length() == 0 || !expect(s, at, ':')) {
+						return null;
+					}
+					String fieldType = parseAvroType(s, at, quote);
+					if(fieldType == null) {
+						return null;
+					}
+					if(fields.length() > 0) {
+						fields.append(", ");
+					}
+					fields.append("{" + quote + "name" + quote + " : " + quote + field + quote + ", " + quote + "type" + quote + " : " + avroNullable(fieldType, quote) + "}");
+				} while(expect(s, at, ','));
+				if(!expect(s, at, '>')) {
+					return null;
+				}
+				avroRecordCount++;
+				return "{" + quote + "type" + quote + " : " + quote + "record" + quote + ", " + quote + "name" + quote + " : " + quote + "record_" + avroRecordCount + quote
+					+ ", " + quote + "fields" + quote + " : [" + fields + "]}";
+			}
+			return hiveTypeToAvroType.get(name);
+		}
+
 		void generatePros(String prefix, List<Map<String, String>> pros, StringBuilder createTableSQL) {
 			index++;
 			

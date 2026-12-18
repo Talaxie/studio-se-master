@@ -59,6 +59,10 @@
 	}
 
 	if(bulkWrite) {
+		// the last batches fail like the others: error reported, job stopped only with "Die on error"
+		boolean dieOnError = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));%>
+		try {
+		<%
 		if((dbversion.equals("MONGODB_3_5_X") || dbversion.equals("MONGODB_4_4_X")) && updateOnlyColumnExists) {%>
 			if (bulkWriteOperationCounterForUpdateOnlyColumn_<%=cid%> != 1) {
 				coll_<%=cid%>.bulkWrite(bulkWriteOperationForUpdateOnlyColumn_<%=cid%>, new com.mongodb.client.model.BulkWriteOptions().ordered(<%=bulkWriteType%>));
@@ -72,6 +76,19 @@
 				<%
 			} else {%>
 				bulkWriteOperation_<%=cid%>.execute();
+				<%
+			}%>
+		}
+		} catch (Exception e_<%=cid%>) {
+			<%if(dieOnError) {%>
+				throw e_<%=cid%>;
+				<%
+			} else {
+				if(isLog4jEnabled) {%>
+					log.error("<%=cid%> - " + e_<%=cid%>.getMessage());
+					<%
+				}%>
+				System.err.println(e_<%=cid%>.getMessage());
 				<%
 			}%>
 		}

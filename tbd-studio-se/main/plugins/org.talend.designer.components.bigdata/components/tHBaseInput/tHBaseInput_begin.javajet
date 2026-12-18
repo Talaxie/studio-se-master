@@ -50,6 +50,17 @@ try {
     e.printStackTrace();
     return "";
 }
+// Talaxie: with the HBase 2 API, the table comes from the connection of the tHBaseConnection when there is one
+// (except with MapR-DB namespace mappings, set on the configuration); otherwise the component opens its own
+// connection, closed at its end (previously: a new connection for each component, never closed).
+boolean reuseConnection = "true".equals(useExistingConn) && !(hbaseDistrib.doSupportMapRDB() && useTableNsMapping);
+// Same value as isHBase2x below.
+boolean hbase2Api = isSparkDistrib ? "HBASE_2".equals(ElementParameterParser.getValue(connNode, "__HBASE_API_VERSION__")) : hbaseDistrib.doSupportHBase2x();
+if (hbase2Api && !reuseConnection) {
+%>
+org.apache.hadoop.hbase.client.Connection connection_<%=cid%> = null;
+<%
+}
 // not use existing connection
 if(!"true".equals(useExistingConn)){
     boolean useKrb = "true".equals(ElementParameterParser.getValue(node, "__USE_KRB__"));
@@ -264,32 +275,50 @@ if ((metadatas!=null) && (metadatas.size() > 0)) {
                 String filterOperation = filterMap.get("FILTER_OPERATOR");//"EQUAL","GREATER","GREATER_OR_EQUAL","LESS","LESS_OR_EQUAL","NO_OP","NOT_EQUAL",
                 String filterValue = filterMap.get("FILTER_VALUE");
                 String filterComparatorType = filterMap.get("FILTER_COMPARATOR_TYPE");//"BinaryComparator" ,"RegexStringComparator" ,"SubstringComparator"
+                // Talaxie: an empty comparator (the default of a new line) compares the whole value, like "Binary
+                // Comparator"; empty cells are empty strings (previously: no filter created, then a
+                // NullPointerException in addFilter, or code that did not compile).
+                if (filterComparatorType == null || filterComparatorType.isEmpty()) {
+                    filterComparatorType = "BinaryComparator";
+                }
+                if (filterColumn == null || filterColumn.trim().isEmpty()) {
+                    filterColumn = "\"\"";
+                }
+                // The family stays empty for the "add family" of the column prefix and range filters.
+                String familyValue = (filterFamily == null || filterFamily.trim().isEmpty()) ? "\"\"" : filterFamily;
+                if (filterValue == null || filterValue.trim().isEmpty()) {
+                    filterValue = "\"\"";
+                }
+%>
+                    filter_<%=cid%> = null;
+<%
                 if("SingleColumnValueFilter".equals(filterType)){//"filterValue" is column value,like: "1" ,"2" ... ，return whole row (all columns) value 
                     if("BinaryComparator".equals(filterComparatorType)){
 %>
-                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.SingleColumnValueFilter(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterFamily%>), org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterColumn%>), org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>, org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterValue%>));
+                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.SingleColumnValueFilter(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=familyValue%>), org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterColumn%>), org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>, org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterValue%>));
 <%
                     }else if ("RegexStringComparator".equals(filterComparatorType)){
 %>
-                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.SingleColumnValueFilter(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterFamily%>), org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterColumn%>), org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>, new org.apache.hadoop.hbase.filter.RegexStringComparator(<%=filterValue%>));
+                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.SingleColumnValueFilter(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=familyValue%>), org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterColumn%>), org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>, new org.apache.hadoop.hbase.filter.RegexStringComparator(<%=filterValue%>));
 <%
                     }else if("SubstringComparator".equals(filterComparatorType)){
 %>
-                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.SingleColumnValueFilter(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterFamily%>), org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterColumn%>), org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>, new org.apache.hadoop.hbase.filter.SubstringComparator(<%=filterValue%>));
+                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.SingleColumnValueFilter(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=familyValue%>), org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterColumn%>), org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>, new org.apache.hadoop.hbase.filter.SubstringComparator(<%=filterValue%>));
 <%
                     }
                 }else if("FamilyFilter".equals(filterType)){//"Filter Family" is family name ,like: "id_family","name_family"....， return columns which mapping in "Filter Family",filter other columns
                     if("BinaryComparator".equals(filterComparatorType)){
 %>
-                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.FamilyFilter(org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>,new org.apache.hadoop.hbase.filter.BinaryComparator(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=filterFamily%>)));
+                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.FamilyFilter(org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>,new org.apache.hadoop.hbase.filter.BinaryComparator(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=familyValue%>)));
 <%
                     }else if ("RegexStringComparator".equals(filterComparatorType)){
+                        // Talaxie: the family is compared (previously: the "Filter column" cell).
 %>
-                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.FamilyFilter(org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>,new org.apache.hadoop.hbase.filter.RegexStringComparator(<%=filterColumn%>));
+                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.FamilyFilter(org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>,new org.apache.hadoop.hbase.filter.RegexStringComparator(<%=familyValue%>));
 <%
                     }else if("SubstringComparator".equals(filterComparatorType)){
 %>
-                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.FamilyFilter(org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>,new org.apache.hadoop.hbase.filter.SubstringComparator(<%=filterColumn%>));
+                        filter_<%=cid%> = new org.apache.hadoop.hbase.filter.FamilyFilter(org.apache.hadoop.hbase.filter.CompareFilter.CompareOp.<%=filterOperation%>,new org.apache.hadoop.hbase.filter.SubstringComparator(<%=familyValue%>));
 <%
                     }
                 }else if("QualifierFilter".equals(filterType)){ //"Filter Column" is column name,like:"id" or "name" .... then you will get meet codition column value ,filter other columns
@@ -370,7 +399,9 @@ if ((metadatas!=null) && (metadatas.size() > 0)) {
                     }
                 }
 %>
-                    filterList_<%=cid%>.addFilter(filter_<%=cid%>);
+                    if (filter_<%=cid%> != null) {
+                        filterList_<%=cid%>.addFilter(filter_<%=cid%>);
+                    }
 <%
             }
 %>
@@ -381,13 +412,21 @@ if ((metadatas!=null) && (metadatas.size() > 0)) {
         if (!isHBase2x) {
 %>		
             org.apache.hadoop.hbase.client.HTable table_<%=cid%> = new org.apache.hadoop.hbase.client.HTable(conn_<%=cid%>, tableNameString);
-<% 
-        } else { 
+<%
+        } else if (reuseConnection) {
+            String existingConnection = ElementParameterParser.getValue(node, "__CONNECTION__");
 %>
-                    org.apache.hadoop.hbase.client.Table table_<%=cid%> =
-                                    org.apache.hadoop.hbase.client.ConnectionFactory.createConnection(conn_<%=cid%>)
-                                    .getTable(org.apache.hadoop.hbase.TableName.valueOf(tableNameString));
-<% 
+                    org.apache.hadoop.hbase.client.Connection existingConnection_<%=cid%> = (org.apache.hadoop.hbase.client.Connection) globalMap.get("connection_<%=existingConnection%>");
+                    if (existingConnection_<%=cid%> == null) {
+                        throw new RuntimeException("<%=cid%>'s connection is null!");
+                    }
+                    org.apache.hadoop.hbase.client.Table table_<%=cid%> = existingConnection_<%=cid%>.getTable(org.apache.hadoop.hbase.TableName.valueOf(tableNameString));
+<%
+        } else {
+%>
+                    connection_<%=cid%> = org.apache.hadoop.hbase.client.ConnectionFactory.createConnection(conn_<%=cid%>);
+                    org.apache.hadoop.hbase.client.Table table_<%=cid%> = connection_<%=cid%>.getTable(org.apache.hadoop.hbase.TableName.valueOf(tableNameString));
+<%
         }
 %>
         String temp_<%=cid%>=null;
@@ -453,7 +492,12 @@ if ((metadatas!=null) && (metadatas.size() > 0)) {
                                                 break;
                                             }
                                         }
-                                        if(localTimestampColumn != null && JavaTypesManager.getJavaTypeFromId(localTimestampColumn.getTalendType()) == JavaTypesManager.LONG){
+                                        if(localTimestampColumn != null && JavaTypesManager.getJavaTypeFromId(localTimestampColumn.getTalendType()) == JavaTypesManager.LONG && isHBase2x){
+                                        // Talaxie: getColumnLatest no longer exists in the HBase 2 API (previously: the job did not compile).
+                                        %>
+                                            <%=connName %>.<%=timestampColumn %> = rr_<%=cid%>.getColumnLatestCell(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=family_column%>),org.apache.hadoop.hbase.util.Bytes.toBytes("<%=column.getOriginalDbColumnName()%>")).getTimestamp();
+                                        <%
+                                        }else if(localTimestampColumn != null && JavaTypesManager.getJavaTypeFromId(localTimestampColumn.getTalendType()) == JavaTypesManager.LONG){
                                         %>
                                             <%=connName %>.<%=timestampColumn %> = rr_<%=cid%>.getColumnLatest(org.apache.hadoop.hbase.util.Bytes.toBytes(<%=family_column%>),org.apache.hadoop.hbase.util.Bytes.toBytes("<%=column.getOriginalDbColumnName()%>")).getTimestamp();
                                         <%

@@ -13,15 +13,40 @@ imports="
     final String cid = thbaseDeleteRows.getCid();
 %>
 
+<%
+// Talaxie: the namespace is used only when "Specify namespace" is checked (previously: also when unchecked); NB_LINE
+// counts the keys deleted (previously: always 0). The library rethrows the error, handled here as it did.
+%>
 // table action
+String rowKeys_<%=cid%> = <%=thbaseDeleteRows.getDeleteRows()%>;
+try {
 org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseDeleteRows
 .builder()
 .connection(connection_<%=cid%>)
-.namespaceName(<%=thbaseDeleteRows.getNamespace()%>)
+.namespaceName(<%=thbaseDeleteRows.isSpecifyNamespace() ? thbaseDeleteRows.getNamespace() : "\"\""%>)
 .tableName(<%=thbaseDeleteRows.getTableName()%>)
-.rowKeys(<%=thbaseDeleteRows.getDeleteRows()%>)
-.dieOnError(<%=thbaseDeleteRows.dieOnError()%>)
+.rowKeys(rowKeys_<%=cid%>)
+.dieOnError(true)
 .isLog4jEnabled(<%=thbaseDeleteRows.isLog4jEnabled()%>)
 .cid("<%=cid%>")
 .build()
 .doDeleteRows();
+nb_line_<%=cid%> += rowKeys_<%=cid%>.split(",").length;
+} catch (java.lang.Exception e) {
+<%
+if (thbaseDeleteRows.dieOnError()) {
+%>
+    throw(e);
+<%
+} else {
+%>
+    System.out.println(e.getMessage());
+<%
+    if (thbaseDeleteRows.isLog4jEnabled()) {
+%>
+    log.error("<%=cid%> - " + e.getMessage());
+<%
+    }
+}
+%>
+}

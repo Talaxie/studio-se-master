@@ -3,6 +3,7 @@
 		org.talend.core.model.process.INode
 		org.talend.core.model.process.ElementParameterParser
 		org.talend.designer.codegen.config.CodeGeneratorArgument
+		org.talend.core.model.utils.NodeUtil
 		java.util.List
 		java.util.Map
 	"
@@ -23,44 +24,97 @@
     String endIndexField = ElementParameterParser.getValue(node, "__END_INDEX_FIELD__");
     Boolean skipOnError = !Boolean.valueOf(ElementParameterParser.getValue(node, "__DIE_ON_ERROR__"));
     boolean useExistingConnection = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__USE_EXISTING_CONNECTION__"));
+    boolean shutdownDb = "true".equalsIgnoreCase(ElementParameterParser.getValue(node, "__SHUTDOWN_DB__"));
     
 	if(!useExistingConnection) {
 	    List<Map<String, String>> configuration = (List<Map<String, String>>) ElementParameterParser.getObjectValue(node, "__CONFIGURATION__");
 	    String dbPath = ElementParameterParser.getValue(node, "__DATABASE_PATH__");
 	%>
 		// Transform configuration to Map configuration
-		java.util.Map<String, String> config = new java.util.HashMap();
+		java.util.Map<String, String> config_<%=cid%> = new java.util.HashMap();
 	<%
 	    if (configuration != null) {
 	        for (Map<String, String> params : configuration) {
+	            String key = params.get("KEY") == null ? "" : params.get("KEY").trim();
+	            String value = params.get("VALUE") == null ? "" : params.get("VALUE").trim();
+	            // a row without a name or without a value (a new row left as it is) is skipped
+	            if (key.isEmpty() || "\"\"".equals(key) || value.isEmpty()) {
+	                continue;
+	            }
+	            // the name is a text: it is quoted here when it is not already
+	            if (!(key.length() > 1 && key.startsWith("\"") && key.endsWith("\""))) {
+	                key = "\"" + key + "\"";
+	            }
 	            %>
-	                config.put("<%=params.get("KEY")%>", <%=params.get("VALUE")%>);
+	                config_<%=cid%>.put(<%=key%>, <%=value%>);
 	            <%
 	        }
 	    }
 	%>
 		// Just put the database into the global map
-		org.neo4j.talend.Neo4jBatchDatabase neo4jBatchDatabase_<%=cid%> = new org.neo4j.talend.Neo4jBatchDatabase(<%=dbPath%>, config);
-	
-	<%	
-	}else{%>
+		org.neo4j.talend.Neo4jBatchDatabase neo4jBatchDatabase_<%=cid%> = new org.neo4j.talend.Neo4jBatchDatabase(<%=dbPath%>, config_<%=cid%>);
+
+	<%
+	}else{
+	    // The connection has to be a tNeo4jConnection that opened an embedded database: one to a remote server
+	    // only holds a Bolt driver.
+	    String connection = ElementParameterParser.getValue(node, "__CONNECTION__");
+	    INode connectionNode = NodeUtil.getNodeByUniqueName(node.getProcess(), connection);
+	    String connectionError = cid + ": the embedded database of " + connection + " is not open: " + connection + " has to run before this component, and tNeo4jClose after it.";
+	    if (connectionNode == null) {
+	        connectionError = cid + ": no connection is selected: choose a tNeo4jConnection component in the Connection list, or clear \\\"Use an existing connection\\\" and give the database path.";
+	    } else if ("true".equalsIgnoreCase(ElementParameterParser.getValue(connectionNode, "__REMOTE_SERVER__"))) {
+	        connectionError = cid + ": the connection " + connection + " uses a remote server, and " + cid + " writes in an embedded database: clear \\\"Use a remote server\\\" in " + connection + ", or clear \\\"Use an existing connection\\\" here and give the database path.";
+	    }
+	%>
 
 // Retrieve connection
 org.neo4j.talend.Neo4jBatchDatabase neo4jBatchDatabase_<%=cid%> = (org.neo4j.talend.Neo4jBatchDatabase) globalMap.get("<%=idConn%>");
-	<%}%>
+if (neo4jBatchDatabase_<%=cid%> == null) {
+	throw new RuntimeException("<%=connectionError%>");
+}
+if (neo4jBatchDatabase_<%=cid%>.getInserter() == null) {
+	throw new RuntimeException("<%=cid%>: the embedded database of <%=connection%> is already shut down.");
+}
+	<%}
+	String startIndexError = cid + ": the index of the start nodes is not known: " + startIndexNameCid + " has to run before this component.";
+	if (startIndexNameCid == null || startIndexNameCid.trim().isEmpty()) {
+	    startIndexError = cid + ": no tNeo4jBatchOutput component is selected for the start node of the relationship.";
+	}
+	String endIndexError = cid + ": the index of the end nodes is not known: " + endIndexNameCid + " has to run before this component.";
+	if (endIndexNameCid == null || endIndexNameCid.trim().isEmpty()) {
+	    endIndexError = cid + ": no tNeo4jBatchOutput component is selected for the end node of the relationship.";
+	}
+	// The database of the component, or the one of the connection when the box asks for it, is shut down by the
+	// end part; when the component stops before, by the finally part. (A try block opened here and closed in
+	// the end part does not compile when two such components share a subjob.)
+	if (!useExistingConnection || shutdownDb) {
+	%>
+resourceMap.put("neo4jBatchDatabase_<%=cid%>", neo4jBatchDatabase_<%=cid%>);
+	<%
+	}
+	%>
 // Retrieve start index name
-String startIndexName = (String) globalMap.get("neo4jBatchDatabaseIndexName_<%=startIndexNameCid%>");
-neo4jBatchDatabase_<%=cid%>.setBatchInserterIndexes(globalMap.get("neo4jBatchDatabaseIndexMap_<%=startIndexNameCid%>"));
+String startIndexName_<%=cid%> = (String) globalMap.get("neo4jBatchDatabaseIndexName_<%=startIndexNameCid%>");
+if (startIndexName_<%=cid%> == null) {
+	throw new RuntimeException("<%=startIndexError%>");
+}
+// The index is taken from the database of this component: opened from the folder of the database when this
+// database does not hold it yet. The index object kept by <%=startIndexNameCid%> belongs to the database it wrote with,
+// which is shut down when that component used its own database.
+neo4jBatchDatabase_<%=cid%>.createBatchIndex(startIndexName_<%=cid%>, 0);
 
 // Retrieve end index name
-String endIndexName = (String)  globalMap.get("neo4jBatchDatabaseIndexName_<%=endIndexNameCid%>");
-neo4jBatchDatabase_<%=cid%>.setBatchInserterIndexes(globalMap.get("neo4jBatchDatabaseIndexMap_<%=endIndexNameCid%>"));
+String endIndexName_<%=cid%> = (String)  globalMap.get("neo4jBatchDatabaseIndexName_<%=endIndexNameCid%>");
+if (endIndexName_<%=cid%> == null) {
+	throw new RuntimeException("<%=endIndexError%>");
+}
+neo4jBatchDatabase_<%=cid%>.createBatchIndex(endIndexName_<%=cid%>, 0);
 
 // Create Batch insert
 org.neo4j.talend.Neo4jBatchInserterRelationship neo4jBatchRelInserter_<%=cid%> = new org.neo4j.talend
 .Neo4jBatchInserterRelationship(neo4jBatchDatabase_<%=cid%>, "<%=relationshipTypeField%>", "<%=direction%>",
-startIndexName, "<%=startIndexField%>", endIndexName, "<%=endIndexField%>", <%=skipOnError%>);
+startIndexName_<%=cid%>, "<%=startIndexField%>", endIndexName_<%=cid%>, "<%=endIndexField%>", <%=skipOnError%>);
 
 // Create counter
 int nb_line_<%=cid%> = 0;
-    try{
