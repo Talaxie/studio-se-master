@@ -39,6 +39,7 @@ import org.eclipse.ui.actions.RetargetAction;
 import org.eclipse.ui.part.MultiPageEditorActionBarContributor;
 import org.eclipse.ui.texteditor.ITextEditor;
 import org.talend.designer.core.i18n.Messages;
+import org.talend.designer.core.ui.action.JobAutoLayoutAction;
 import org.talend.designer.core.ui.action.ToggleSubjobsAction;
 import org.talend.designer.core.ui.action.ToggleSubjobsRetargetAction;
 import org.talend.designer.core.ui.editor.AbstractTalendEditor;
@@ -74,6 +75,8 @@ public class MultiPageEditorContributor extends MultiPageEditorActionBarContribu
             GEFActionConstants.TOGGLE_GRID_VISIBILITY, GEFActionConstants.TOGGLE_SNAP_TO_GEOMETRY };
 
     private ZoomComboContributionItem item;
+
+    private final JobAutoLayoutAction jobAutoLayout = new JobAutoLayoutAction();
 
     public static void setShowAndRunProcessAction(Action action) {
         showAndRunProcessAction = action;
@@ -161,6 +164,7 @@ public class MultiPageEditorContributor extends MultiPageEditorActionBarContribu
         }
 
         activeEditorPart = activeEditor;
+        jobAutoLayout.setEditor(activeEditor instanceof TalendEditor ? (TalendEditor) activeEditor : null);
 
         if (activeEditor instanceof TalendEditor) {
             RootEditPart editPart = ((TalendEditor) activeEditor).getViewer().getRootEditPart();
@@ -238,6 +242,7 @@ public class MultiPageEditorContributor extends MultiPageEditorActionBarContribu
         toolBarManager.add(getAction(ActionFactory.UNDO.getId()));
         toolBarManager.add(getAction(ActionFactory.REDO.getId()));
         toolBarManager.add(getAction(ToggleSubjobsAction.ID));
+        toolBarManager.add(jobAutoLayout);
         String[] zoomStrings = new String[] { ZoomManager.FIT_ALL, ZoomManager.FIT_HEIGHT, ZoomManager.FIT_WIDTH };
         item = new ZoomComboContributionItem(getPage(), zoomStrings);
         toolBarManager.add(item);
@@ -258,6 +263,7 @@ public class MultiPageEditorContributor extends MultiPageEditorActionBarContribu
         for (RetargetAction action : retargetActions) {
             getPage().removePartListener(action);
         }
+        jobAutoLayout.setEditor(null);
         activeEditorPart = null;
         designActionKeys = null;
         retargetActions = null;
