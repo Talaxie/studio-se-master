@@ -25,6 +25,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Properties;
 
+import org.apache.maven.model.Build;
 import org.apache.maven.model.Model;
 import org.apache.maven.model.Plugin;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
@@ -237,7 +238,7 @@ public class MavenTemplateManager {
             model.setVersion(ETalendMavenVariables.replaceVariables(model.getVersion(), variablesValuesMap));
             model.setName(ETalendMavenVariables.replaceVariables(model.getName(), variablesValuesMap));
 
-            setJavaVersionForModel(model, variablesValuesMap);
+            setJavaVersionForModel(model, variablesValuesMap, PomUtil.getProjectNameFromTemplateParameter(parameters));
         }
 
         return model;
@@ -276,13 +277,11 @@ public class MavenTemplateManager {
         return null;
     }
 
-    private static void setJavaVersionForModel(Model model, Map<ETalendMavenVariables, String> variablesValuesMap) {
-        String javaVersion = JavaUtils.getProjectJavaVersion();
-        if (javaVersion == null || javaVersion.trim().equals("")) { //$NON-NLS-1$
-            javaVersion = JavaUtils.DEFAULT_VERSION;
-        }
+    private static void setJavaVersionForModel(Model model, Map<ETalendMavenVariables, String> variablesValuesMap,
+            String projectName) {
+        String javaVersion = JavaUtils.getEffectiveProjectJavaVersion(projectName);
         variablesValuesMap.put(ETalendMavenVariables.JavaVersion, javaVersion);
-        String javaRelease = javaVersion.startsWith("1.") ? javaVersion.substring(2) : javaVersion; //$NON-NLS-1$
+        String javaRelease = Integer.toString(JavaUtils.getJavaRelease(javaVersion));
         variablesValuesMap.put(ETalendMavenVariables.JavaRelease, javaRelease);
         Plugin plugin = model.getBuild().getPluginManagement().getPluginsAsMap().get("org.apache.maven.plugins:maven-compiler-plugin"); //$NON-NLS-1$
         Object object = plugin.getConfiguration();
@@ -297,6 +296,25 @@ public class MavenTemplateManager {
                 targetNode.setValue(ETalendMavenVariables.replaceVariables(targetNode.getValue(), variablesValuesMap));
             }
         }
+    }
+
+    private static void setRoutinesCompiler(Model model, String version) {
+        if (model.getBuild() == null) {
+            model.setBuild(new Build());
+        }
+        Plugin compiler = new Plugin();
+        compiler.setArtifactId("maven-compiler-plugin"); //$NON-NLS-1$
+        Xpp3Dom config = new Xpp3Dom("configuration"); //$NON-NLS-1$
+        Xpp3Dom release = new Xpp3Dom("release"); //$NON-NLS-1$
+        release.setValue(Integer.toString(JavaUtils.getJavaRelease(version)));
+        config.addChild(release);
+        for (String option : new String[] { "source", "target" }) { //$NON-NLS-1$ //$NON-NLS-2$
+            Xpp3Dom level = new Xpp3Dom(option);
+            level.setValue(version);
+            config.addChild(level);
+        }
+        compiler.setConfiguration(config);
+        model.getBuild().addPlugin(compiler);
     }
 
     private static Model getBasicProjectPomTemplateModel(Map<String, Object> parameters) {
@@ -392,6 +410,10 @@ public class MavenTemplateManager {
                         String newValue = ETalendMavenVariables.replaceVariables(oldValue, variablesValuesMap);
                         properties.setProperty(key, newValue);
                     }
+                }
+                if (JavaUtils.JAVA_ROUTINES_DIRECTORY.equals(codesPackage)
+                        || JavaUtils.JAVA_ROUTINESJAR_DIRECTORY.equals(codesPackage)) {
+                    setRoutinesCompiler(model, JavaUtils.getRoutinesJavaVersion(projectTechName));
                 }
                 return model;
             }

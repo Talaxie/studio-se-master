@@ -44,6 +44,7 @@ import org.eclipse.core.resources.IResourceVisitor;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.resources.ProjectScope;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
@@ -75,6 +76,7 @@ import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventAdmin;
+import org.osgi.service.prefs.BackingStoreException;
 import org.talend.commons.exception.BusinessException;
 import org.talend.commons.exception.ExceptionHandler;
 import org.talend.commons.exception.LoginException;
@@ -842,6 +844,15 @@ public class LocalRepositoryFactory extends AbstractEMFRepositoryFactory impleme
 
         saveProject(prj, project);
 
+        var javaPreferences = new ProjectScope(prj).getNode(CoreRuntimePlugin.PLUGIN_ID);
+        if (StringUtils.isBlank(javaPreferences.get(JavaUtils.PROJECT_JAVA_VERSION_KEY, null))) {
+            javaPreferences.put(JavaUtils.PROJECT_JAVA_VERSION_KEY, JavaUtils.DEFAULT_NEW_PROJECT_VERSION);
+            try {
+                javaPreferences.flush();
+            } catch (BackingStoreException e) {
+                throw new PersistenceException(e);
+            }
+        }
         return project;
     }
 

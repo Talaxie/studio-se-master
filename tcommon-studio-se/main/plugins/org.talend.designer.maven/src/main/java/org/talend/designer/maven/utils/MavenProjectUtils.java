@@ -109,6 +109,17 @@ public class MavenProjectUtils {
         // clearProjectIndenpendComplianceSettings(javaProject);
     }
 
+    public static void applyRoutinesCompliance(IJavaProject project, String projectName) {
+        Map<String, String> options = project.getOptions(false);
+        Map<String, String> compliance = new HashMap<>();
+        JavaCore.setComplianceOptions(JavaUtils.getRoutinesJavaVersion(projectName), compliance);
+        compliance.put(JavaCore.COMPILER_RELEASE, JavaCore.ENABLED);
+        if (!options.entrySet().containsAll(compliance.entrySet())) {
+            options.putAll(compliance);
+            project.setOptions(options);
+        }
+    }
+
     public static void changeClasspath(IProgressMonitor monitor, IProject p) {
         changeClasspath(monitor, p, MavenSystemFolders.ALL_DIRS);
     }

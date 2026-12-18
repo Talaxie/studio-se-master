@@ -33,6 +33,7 @@ import org.talend.commons.exception.BusinessException;
 import org.talend.commons.exception.LoginException;
 import org.talend.commons.exception.PersistenceException;
 import org.talend.commons.utils.VersionUtils;
+import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.commons.utils.data.container.RootContainer;
 import org.talend.commons.utils.workbench.resources.ResourceUtils;
 import org.talend.core.language.ECodeLanguage;
@@ -84,7 +85,11 @@ public class LocalRepositoryFactoryTest extends BaseRepositoryTest {
         Project createProject = repositoryFactory.createProject(project);
         assertTrue(createProject != null);
         final IProject project2 = ResourceUtils.getProject(createProject);
-        project2.delete(true, null);
+        try {
+            assertEquals("17", JavaUtils.getEffectiveProjectJavaVersion(project2.getName()));
+        } finally {
+            project2.delete(true, null);
+        }
     }
 
     /**

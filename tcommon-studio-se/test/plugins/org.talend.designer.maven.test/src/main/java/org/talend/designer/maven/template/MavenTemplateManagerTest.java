@@ -59,6 +59,39 @@ public class MavenTemplateManagerTest {
         validateResult(model, JavaCore.VERSION_21);
     }
 
+    @Test
+    public void testRoutinesJavaVersionOverridesProjectCompiler() {
+        String projectName = manager.getProject().getName();
+        String originalProjectVersion = manager.getValue(JavaUtils.PROJECT_JAVA_VERSION_KEY);
+        String originalRoutinesVersion = manager.getValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY);
+        try {
+            manager.setValue(JavaUtils.PROJECT_JAVA_VERSION_KEY, JavaCore.VERSION_17);
+            manager.setValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY, "");
+            Model model = MavenTemplateManager.getRoutinesTempalteModel(projectName);
+            assertRoutinesCompiler(model, "17", JavaCore.VERSION_17);
+
+            manager.setValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY, JavaCore.VERSION_1_8);
+            model = MavenTemplateManager.getRoutinesTempalteModel(projectName);
+            assertRoutinesCompiler(model, "8", JavaCore.VERSION_1_8);
+
+            manager.setValue(JavaUtils.PROJECT_JAVA_VERSION_KEY, JavaCore.VERSION_1_8);
+            manager.setValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY, "");
+            model = MavenTemplateManager.getRoutinesTempalteModel(projectName);
+            assertRoutinesCompiler(model, "8", JavaCore.VERSION_1_8);
+        } finally {
+            manager.setValue(JavaUtils.PROJECT_JAVA_VERSION_KEY, originalProjectVersion);
+            manager.setValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY, originalRoutinesVersion);
+        }
+    }
+
+    private void assertRoutinesCompiler(Model model, String release, String level) {
+        Plugin compiler = model.getBuild().getPluginsAsMap().get("org.apache.maven.plugins:maven-compiler-plugin");
+        Xpp3Dom config = (Xpp3Dom) compiler.getConfiguration();
+        assertEquals(release, config.getChild("release").getValue());
+        assertEquals(level, config.getChild("source").getValue());
+        assertEquals(level, config.getChild("target").getValue());
+    }
+
     private void validateResult(Model model, String expectedValue) {
         Plugin plugin = model.getBuild().getPluginManagement().getPluginsAsMap()
                 .get("org.apache.maven.plugins:maven-compiler-plugin"); //$NON-NLS-1$

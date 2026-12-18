@@ -15,12 +15,14 @@ package org.talend.commons.utils.generation;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.ProjectScope;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -28,8 +30,8 @@ import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.jdt.core.JavaCore;
-import org.eclipse.jdt.launching.IVMInstall;
 import org.eclipse.jdt.launching.IVMInstall2;
+import org.eclipse.jdt.launching.IVMInstall;
 import org.eclipse.jdt.launching.JavaRuntime;
 import org.eclipse.jdt.launching.environments.IExecutionEnvironment;
 import org.osgi.service.prefs.BackingStoreException;
@@ -54,7 +56,13 @@ public final class JavaUtils {
 
     public static final String PROJECT_JAVA_VERSION_KEY = "talend.project.java.version"; //$NON-NLS-1$
 
+    public static final String ROUTINES_JAVA_VERSION_KEY = "talend.project.routines.java.version"; //$NON-NLS-1$
+
     public static final String DEFAULT_VERSION = JavaCore.VERSION_1_8;
+
+    public static final String DEFAULT_NEW_PROJECT_VERSION = JavaCore.VERSION_17;
+
+    public static final List<String> JOB_JAVA_VERSIONS = List.of(DEFAULT_NEW_PROJECT_VERSION, JavaCore.VERSION_21);
 
     public static final List<String> AVAILABLE_VERSIONS = Arrays.asList(JavaCore.VERSION_1_8, JavaCore.VERSION_17,
             JavaCore.VERSION_21);
@@ -243,6 +251,29 @@ public final class JavaUtils {
             javaVersion = null;
         }
         return javaVersion;
+    }
+
+    public static String getEffectiveProjectJavaVersion(String projectName) {
+        String version = projectName == null ? getProjectJavaVersion()
+                : getJavaPreference(projectName, PROJECT_JAVA_VERSION_KEY);
+        return version == null || version.isBlank() ? DEFAULT_VERSION : version;
+    }
+
+    public static String getRoutinesJavaVersion(String projectName) {
+        String version = getJavaPreference(projectName, ROUTINES_JAVA_VERSION_KEY);
+        return AVAILABLE_VERSIONS.contains(version) ? version : getEffectiveProjectJavaVersion(projectName);
+    }
+
+    public static int getJavaRelease(String version) {
+        return Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version); //$NON-NLS-1$
+    }
+
+    private static String getJavaPreference(String projectName, String key) {
+        if (projectName == null) {
+            return CoreRuntimePlugin.getInstance().getProjectPreferenceManager().getValue(key);
+        }
+        IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        return new ProjectScope(project).getNode(CoreRuntimePlugin.PLUGIN_ID).get(key, ""); //$NON-NLS-1$
     }
 
     public static void updateProjectJavaVersion(String javaVersion) {
