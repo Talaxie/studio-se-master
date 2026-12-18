@@ -23,6 +23,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.eclipse.m2e.core.MavenPlugin;
 import org.talend.commons.exception.ExceptionHandler;
 import org.talend.commons.utils.VersionUtils;
+import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.core.GlobalServiceRegister;
 import org.talend.core.model.general.ILibrariesService;
 import org.talend.core.model.general.Project;
@@ -58,7 +59,9 @@ public class CodeM2CacheManager {
             cache.load(in);
             boolean isUpdated = Boolean.valueOf(cache.getProperty(KEY, Boolean.FALSE.toString()));
             return !isUpdated || (codeType == ERepositoryObjectType.ROUTINES
-                    && !getSystemRoutinesFingerprint().equals(cache.getProperty(ROUTINES_FINGERPRINT)));
+                    && (!getSystemRoutinesFingerprint().equals(cache.getProperty(ROUTINES_FINGERPRINT))
+                            || !JavaUtils.getRoutinesJavaVersion(projectTechName)
+                                    .equals(cache.getProperty(JavaUtils.ROUTINES_JAVA_VERSION_KEY))));
         } catch (Throwable t) {
             ExceptionHandler.process(t);
             // if any exception, still update in case breaking build job
@@ -88,6 +91,7 @@ public class CodeM2CacheManager {
             cache.setProperty(KEY, Boolean.valueOf(isUpdated).toString());
             if (isUpdated && codeType == ERepositoryObjectType.ROUTINES) {
                 cache.setProperty(ROUTINES_FINGERPRINT, getSystemRoutinesFingerprint());
+                cache.setProperty(JavaUtils.ROUTINES_JAVA_VERSION_KEY, JavaUtils.getRoutinesJavaVersion(projectTechName));
             }
             cache.store(out, StringUtils.EMPTY);
         } catch (Throwable t) {

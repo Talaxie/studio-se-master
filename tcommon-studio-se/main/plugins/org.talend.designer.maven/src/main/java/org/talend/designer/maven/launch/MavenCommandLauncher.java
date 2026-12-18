@@ -13,6 +13,7 @@
 package org.talend.designer.maven.launch;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -195,7 +196,7 @@ public abstract class MavenCommandLauncher {
             // basedir.getProject().getName());
 
             // --------------Special settings for Talaxie----------
-            boolean captureLogs = isCaptureOutputInConsoleView() || TalendMavenConstants.GOAL_INSTALL.equals(goal);
+            boolean captureLogs = isCaptureOutputInConsoleView() || installs(goal);
             if (captureLogs) {
                 // by default will catch the output in console. so set null
                 workingCopy.setAttribute(DebugPlugin.ATTR_CAPTURE_OUTPUT, (String) null);
@@ -380,7 +381,7 @@ public abstract class MavenCommandLauncher {
             }
         }
 
-        if (TalendMavenConstants.GOAL_INSTALL.equals(launchConfiguration.getAttribute(MavenLaunchConstants.ATTR_GOALS, ""))) {
+        if (installs(launchConfiguration.getAttribute(MavenLaunchConstants.ATTR_GOALS, ""))) {
             if (errors.length() != 0) {
                 String remainingErr = errors.toString();
                 if (this.ignoreTestFailure) {
@@ -396,6 +397,10 @@ public abstract class MavenCommandLauncher {
                 }
             }
         }
+    }
+
+    private static boolean installs(String goals) {
+        return Arrays.asList(StringUtils.split(goals)).contains(TalendMavenConstants.GOAL_INSTALL);
     }
 
     protected ILaunch buildAndLaunch(ILaunchConfiguration configuration, String mode, IProgressMonitor monitor)

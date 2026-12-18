@@ -24,9 +24,11 @@ import javax.xml.parsers.ParserConfigurationException;
 
 import org.talend.commons.ui.runtime.exception.ExceptionHandler;
 import org.talend.commons.utils.VersionUtils;
+import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.core.model.general.Project;
 import org.talend.core.model.properties.ComponentSetting;
 import org.talend.core.model.properties.Status;
+import org.talend.core.runtime.CoreRuntimePlugin;
 import org.talend.designer.core.model.utils.emf.talendfile.ElementParameterType;
 import org.talend.repository.ProjectManager;
 import org.talend.utils.files.FileUtils;
@@ -87,6 +89,8 @@ public class ExportProjectSettings {
             Document document = analyseur.newDocument();
             Element root = document.createElement("exportParameters"); //$NON-NLS-1$
             createVersionAttr(document, root);
+            root.setAttribute(JavaUtils.ROUTINES_JAVA_VERSION_KEY, CoreRuntimePlugin.getInstance()
+                    .getProjectPreferenceManager().getValue(JavaUtils.ROUTINES_JAVA_VERSION_KEY));
             document.appendChild(root);
 
             // status

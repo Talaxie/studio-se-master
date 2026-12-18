@@ -205,6 +205,9 @@ public class TalendJavaProjectManager {
                             codeProject.getFile(TalendMavenConstants.POM_FILE_NAME));
                 }
                 helper.updateCodeProjectPom(monitor, type, codeProject.getFile(TalendMavenConstants.POM_FILE_NAME));
+                if (ERepositoryObjectType.ROUTINES == type) {
+                    MavenProjectUtils.applyRoutinesCompliance(javaProject, projectTechName);
+                }
                 talendCodeJavaProject = new TalendProcessJavaProject(javaProject);
                 talendCodeJavaProjects.put(codeProjectId, talendCodeJavaProject);
             } catch (Exception e) {
@@ -291,6 +294,9 @@ public class TalendJavaProjectManager {
                 if (ProjectManager.getInstance().getCurrentProject().getTechnicalLabel().equals(projectTechName)) {
                     CodesJarM2CacheManager.updateCodesJarProjectPom(monitor, info);
                     MavenProjectUtils.updateMavenProject(monitor, codeProject);
+                }
+                if (ERepositoryObjectType.ROUTINESJAR == type) {
+                    MavenProjectUtils.applyRoutinesCompliance(javaProject, projectTechName);
                 }
                 codesJarJavaProject = new TalendProcessJavaProject(javaProject);
                 talendCodesJarJavaProjects.put(codeProjectId, codesJarJavaProject);

@@ -12,8 +12,13 @@
 // ============================================================================
 package org.talend.designer.runprocess.maven;
 
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +33,11 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.jdt.core.JavaCore;
+import org.eclipse.jdt.core.ToolFactory;
+import org.eclipse.jdt.core.compiler.IScanner;
+import org.eclipse.jdt.core.compiler.ITerminalSymbols;
+import org.eclipse.jdt.core.compiler.InvalidInputException;
 import org.talend.commons.exception.ExceptionHandler;
 import org.talend.commons.exception.PersistenceException;
 import org.talend.commons.ui.runtime.CommonUIPlugin;
@@ -35,12 +45,15 @@ import org.talend.commons.utils.generation.JavaUtils;
 import org.talend.commons.utils.resource.FileExtensions;
 import org.talend.core.GlobalServiceRegister;
 import org.talend.core.IESBService;
+import org.talend.core.model.general.Project;
 import org.talend.core.model.process.IProcess;
 import org.talend.core.model.process.JobInfo;
 import org.talend.core.model.process.ProcessUtils;
 import org.talend.core.model.properties.Property;
+import org.talend.core.model.properties.RoutineItem;
 import org.talend.core.model.repository.ERepositoryObjectType;
 import org.talend.core.model.repository.IRepositoryViewObject;
+import org.talend.core.model.routines.CodesJarInfo;
 import org.talend.core.model.utils.JavaResourcesHelper;
 import org.talend.core.repository.model.ProxyRepositoryFactory;
 import org.talend.core.repository.utils.ItemResourceUtil;
@@ -54,17 +67,21 @@ import org.talend.core.runtime.repository.build.IBuildParametes;
 import org.talend.core.runtime.repository.build.IBuildPomCreatorParameters;
 import org.talend.core.runtime.repository.build.IMavenPomCreator;
 import org.talend.core.utils.BitwiseOptionUtils;
+import org.talend.core.utils.CodesJarResourceCache;
 import org.talend.designer.core.model.process.IGeneratingProcess;
 import org.talend.designer.core.ui.editor.process.Process;
 import org.talend.designer.maven.model.TalendMavenConstants;
 import org.talend.designer.maven.tools.AggregatorPomsHelper;
 import org.talend.designer.maven.tools.BuildCacheManager;
 import org.talend.designer.maven.tools.creator.CreateMavenJobPom;
+import org.talend.designer.maven.utils.CodesJarMavenUtil;
 import org.talend.designer.maven.utils.MavenProjectUtils;
 import org.talend.designer.maven.utils.PomUtil;
+import org.talend.designer.runprocess.CodeGeneratorRoutine;
 import org.talend.designer.runprocess.ProcessorException;
 import org.talend.designer.runprocess.ProcessorUtilities;
 import org.talend.designer.runprocess.java.JavaProcessor;
+import org.talend.repository.ProjectManager;
 import org.talend.repository.i18n.Messages;
 import org.talend.repository.model.IProxyRepositoryFactory;
 
@@ -100,6 +117,7 @@ public class MavenJavaProcessor extends JavaProcessor {
     protected void generateCodeAfter(boolean statistics, boolean trace, boolean javaProperties, int option)
             throws ProcessorException {
         if (isStandardJob()) {
+            checkRoutineJavaLevels();
             // we need to generate the pom everytime since we have a classpath adjuster
             // means classpath can be changed during the code generation itself by anything using the IClasspathAdjuster
             // (currently TDM)
@@ -113,6 +131,97 @@ public class MavenJavaProcessor extends JavaProcessor {
                 throw new ProcessorException(e);
             }
         }
+    }
+
+    private void checkRoutineJavaLevels() throws ProcessorException {
+        Property job = getProperty();
+        var jobProject = ProjectManager.getInstance().getProject(job);
+        if (jobProject == null) {
+            return;
+        }
+        String projectName = jobProject.getTechnicalLabel();
+        String jobLevel = JavaUtils.getEffectiveProjectJavaVersion(projectName);
+        int jobRelease = JavaUtils.getJavaRelease(jobLevel);
+        Project currentProject = ProjectManager.getInstance().getCurrentProject();
+        Map<Project, String> newerRoutineProjects = new LinkedHashMap<>();
+        var projects = new ArrayList<>(ProjectManager.getInstance().getAllReferencedProjects());
+        projects.add(0, currentProject);
+        for (Project project : projects) {
+            String level = JavaUtils.getRoutinesJavaVersion(project.getTechnicalLabel());
+            if (JavaUtils.getJavaRelease(level) > jobRelease) {
+                newerRoutineProjects.put(project, level);
+            }
+        }
+        Map<CodesJarInfo, String> newerJars = new LinkedHashMap<>();
+        for (CodesJarInfo jar : CodesJarResourceCache.getAllCodesJars()) {
+            if (jar.getType() == ERepositoryObjectType.ROUTINESJAR) {
+                String level = JavaUtils.getRoutinesJavaVersion(jar.getProjectTechName());
+                if (JavaUtils.getJavaRelease(level) > jobRelease) {
+                    newerJars.put(jar, level);
+                }
+            }
+        }
+        if (newerRoutineProjects.isEmpty() && newerJars.isEmpty()) {
+            return;
+        }
+        IProxyRepositoryFactory repository = ProxyRepositoryFactory.getInstance();
+        try {
+            IFile sourceFile = getCodeProject().getFile(getSrcCodePath());
+            if (!sourceFile.exists()) {
+                return;
+            }
+            Set<String> identifiers = routineIdentifiers(sourceFile);
+            for (Map.Entry<Project, String> entry : newerRoutineProjects.entrySet()) {
+                for (IRepositoryViewObject routine : repository.getAll(entry.getKey(), ERepositoryObjectType.ROUTINES)) {
+                    if (routine.getProperty().getItem() instanceof RoutineItem
+                            && !((RoutineItem) routine.getProperty().getItem()).isBuiltIn()
+                            && identifiers.contains(routine.getLabel())) {
+                        throw incompatibleRoutine(job, jobRelease, routine.getLabel(), entry.getValue());
+                    }
+                }
+            }
+            List<String> importedJars = newerJars.isEmpty() ? List.of() : CodeGeneratorRoutine.getRequiredCodesJarName(getProcess());
+            for (Map.Entry<CodesJarInfo, String> entry : newerJars.entrySet()) {
+                if (!importedJars.contains(CodesJarMavenUtil.getImportGAVPackageForCodesJar(entry.getKey()))) {
+                    continue;
+                }
+                for (IRepositoryViewObject routine : repository.getAllInnerCodes(entry.getKey())) {
+                    if (identifiers.contains(routine.getLabel())) {
+                        throw incompatibleRoutine(job, jobRelease, routine.getLabel(), entry.getValue());
+                    }
+                }
+            }
+        } catch (CoreException | IOException | InvalidInputException | PersistenceException e) {
+            ExceptionHandler.process(e);
+        }
+    }
+
+    private Set<String> routineIdentifiers(IFile sourceFile) throws CoreException, IOException, InvalidInputException {
+        IScanner scanner = ToolFactory.createScanner(false, false, false, JavaCore.VERSION_21);
+        try (var source = sourceFile.getContents()) {
+            scanner.setSource(new String(source.readAllBytes(), Charset.forName(sourceFile.getCharset())).toCharArray());
+        }
+        Set<String> identifiers = new HashSet<>();
+        for (int token = scanner.getNextToken(); token != ITerminalSymbols.TokenNameEOF; token = scanner.getNextToken()) {
+            if (token == ITerminalSymbols.TokenNameimport || token == ITerminalSymbols.TokenNamepackage) {
+                int next = scanner.getNextToken();
+                boolean staticImport = next == ITerminalSymbols.TokenNamestatic;
+                while (next != ITerminalSymbols.TokenNameSEMICOLON && next != ITerminalSymbols.TokenNameEOF) {
+                    if (staticImport && next == ITerminalSymbols.TokenNameIdentifier) {
+                        identifiers.add(new String(scanner.getCurrentTokenSource()));
+                    }
+                    next = scanner.getNextToken();
+                }
+            } else if (token == ITerminalSymbols.TokenNameIdentifier) {
+                identifiers.add(new String(scanner.getCurrentTokenSource()));
+            }
+        }
+        return identifiers;
+    }
+
+    private ProcessorException incompatibleRoutine(Property job, int jobRelease, String routine, String routineLevel) {
+        return new ProcessorException(Messages.getString("MavenJavaProcessor.incompatibleRoutineJava", //$NON-NLS-1$
+                job.getLabel(), jobRelease, routine, JavaUtils.getJavaRelease(routineLevel)));
     }
 
     public void initJobClasspath() {
