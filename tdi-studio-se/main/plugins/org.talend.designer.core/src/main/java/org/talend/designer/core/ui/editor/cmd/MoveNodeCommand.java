@@ -13,6 +13,7 @@
 package org.talend.designer.core.ui.editor.cmd;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 import org.eclipse.draw2d.geometry.Point;
@@ -43,7 +44,7 @@ public class MoveNodeCommand extends Command {
 
     private Point oldPos;
 
-    private List<Node> currentSelection;
+    private Collection<Node> currentSelection;
 
     /**
      * Move the given node to another location.
@@ -52,11 +53,14 @@ public class MoveNodeCommand extends Command {
      * @param newPos
      */
     public MoveNodeCommand(Node node, Point newPos) {
+        this(node, newPos, getCurrentSelection());
+    }
+
+    MoveNodeCommand(Node node, Point newPos, Collection<Node> movingNodes) {
         this.node = node;
         this.newPos = newPos;
+        this.currentSelection = movingNodes;
         setLabel(Messages.getString("MoveNodeCommand.Label")); //$NON-NLS-1$
-
-        initializeCurrentSelection();
     }
 
     @SuppressWarnings("unchecked")//$NON-NLS-1$
@@ -72,8 +76,8 @@ public class MoveNodeCommand extends Command {
         return true;
     }
 
-    private void initializeCurrentSelection() {
-        currentSelection = new ArrayList<Node>();
+    private static List<Node> getCurrentSelection() {
+        List<Node> currentSelection = new ArrayList<Node>();
         AbstractMultiPageTalendEditor multiPageTalendEditor = (AbstractMultiPageTalendEditor) PlatformUI.getWorkbench()
                 .getActiveWorkbenchWindow().getActivePage().getActiveEditor();
         GraphicalViewer viewer = multiPageTalendEditor.getTalendEditor().getViewer();
@@ -82,23 +86,24 @@ public class MoveNodeCommand extends Command {
                 currentSelection.add((Node) editPart.getModel());
             }
         }
+        return currentSelection;
     }
 
     public void execute() {
         oldPos = this.node.getLocation();
-        this.node.setLocation(newPos);
-        moveJobletNodes(node, oldPos);
-        saveSubPoint(this.node, newPos);
+        redo();
     }
 
     public void undo() {
         this.node.setLocation(oldPos);
         moveJobletNodes(node, newPos);
+        saveSubPoint(node, oldPos);
     }
 
     public void redo() {
         this.node.setLocation(newPos);
         moveJobletNodes(node, oldPos);
+        saveSubPoint(node, newPos);
     }
 
     private void moveJobletNodes(Node jobletNode, Point oldPos) {
