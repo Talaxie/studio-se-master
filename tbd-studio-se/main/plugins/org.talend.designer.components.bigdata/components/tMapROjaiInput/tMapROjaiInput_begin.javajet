@@ -41,8 +41,13 @@ imports="
 			metadata = outConn.getMetadataTable();
 		}
 	}
+	// Talaxie: without an output link, the columns of the schema of the component (previously: NullPointerException at
+	// generation).
+	if (metadata == null) {
+		metadata = node.getMetadataFromConnector("FLOW");
+	}
 
-  	List<IMetadataColumn> columnList = metadata.getListColumns();
+  	List<IMetadataColumn> columnList = metadata == null ? new java.util.ArrayList<IMetadataColumn>() : metadata.getListColumns();
   	Map<String, IMetadataColumn> columnMap = new java.util.HashMap<String, IMetadataColumn>();
   	
   	for  (IMetadataColumn column : columnList) {
@@ -62,6 +67,9 @@ imports="
 <%
     for (Map<String, String> pathElement : mapping) {
         String schemaColumn = pathElement.get("SCHEMA_COLUMN");
+        if (columnMap.get(schemaColumn) == null) {
+            continue; // Talaxie: line of a column no longer in the schema
+        }
         String dbColumn = (columnMap.get(schemaColumn)).getOriginalDbColumnName();
 %>
 
@@ -83,7 +91,14 @@ imports="
 		        boolean result = true;
 		    
 		        Process process = Runtime.getRuntime().exec(arg0);
+<%
+				// Talaxie: only when Log4j is enabled (previously: `log` unknown, the job did not compile).
+				if (isLog4jEnabled) {
+%>
 				log.debug("Commend: " + java.util.Arrays.asList(arg0).toString());
+<%
+				}
+%>
 		        if(UsePwd){
 		            java.io.PrintWriter pwout = new java.io.PrintWriter(process.getOutputStream());
 		        <%if(!useKeytab){

@@ -82,7 +82,7 @@ Documentation is available on [Talaxie Help Center](https://deilink.fr/).
 
 ## Support
 
-You can ask for help on our [Forum](http://www.deilink.fr/services/global-technical-support).
+You can ask for help through our [contact page](https://www.deilink.fr/contact/#talaxie).
 
 
 ## Contributing

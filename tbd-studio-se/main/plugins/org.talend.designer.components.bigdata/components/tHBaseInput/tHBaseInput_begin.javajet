@@ -32,6 +32,9 @@ imports="
     boolean setTableNsMapping = "true".equals(ElementParameterParser.getValue(node, "__SET_TABLE_NS_MAPPING__"));
     String tableNsMapping = ElementParameterParser.getValue(node, "__TABLE_NS_MAPPING__");
     boolean useTableNsMapping = setTableNsMapping && ((tableNsMapping != null)&&(!tableNsMapping.equals("")));
+    // Talaxie: the tMapRDB* components only have the Custom distribution, where doSupportMapRDB() is false: their
+    // table namespace mapping is applied when the field is filled in (previously: always ignored).
+    boolean mapRDBComponent = node.getComponent().getName().startsWith("tMapRDB");
 
     log4jFileUtil.componentStartInfo(node);
 %>
@@ -53,7 +56,8 @@ try {
 // Talaxie: with the HBase 2 API, the table comes from the connection of the tHBaseConnection when there is one
 // (except with MapR-DB namespace mappings, set on the configuration); otherwise the component opens its own
 // connection, closed at its end (previously: a new connection for each component, never closed).
-boolean reuseConnection = "true".equals(useExistingConn) && !(hbaseDistrib.doSupportMapRDB() && useTableNsMapping);
+boolean applyTableNsMapping = (hbaseDistrib.doSupportMapRDB() || mapRDBComponent) && useTableNsMapping;
+boolean reuseConnection = "true".equals(useExistingConn) && !applyTableNsMapping;
 // Same value as isHBase2x below.
 boolean hbase2Api = isSparkDistrib ? "HBASE_2".equals(ElementParameterParser.getValue(connNode, "__HBASE_API_VERSION__")) : hbaseDistrib.doSupportHBase2x();
 if (hbase2Api && !reuseConnection) {
@@ -194,7 +198,13 @@ try{
 <%
 }
 isHBase2x = isSparkDistrib ? isHBase2x : hbaseDistrib.doSupportHBase2x();
-if(hbaseDistrib.doSupportMapRDB() && useTableNsMapping){
+if(applyTableNsMapping){
+    if ("true".equals(useExistingConn)) {
+        // Talaxie: set on a copy, the configuration of the connection component is left unchanged.
+%>
+    conn_<%=cid%> = new org.apache.hadoop.conf.Configuration(conn_<%=cid%>);
+<%
+    }
 %>
     conn_<%=cid%>.set("hbase.table.namespace.mappings", <%=tableNsMapping%>);
 <%

@@ -83,14 +83,16 @@ imports="
 				int sizeColumns = columnList.size();
 				
 				// Create the BasicDBObject
+				// Talaxie: variable named after the component (previously: `String key`, declared twice by two outputs in
+				// the same subjob, after a tReplicate for example: the job did not compile).
 				%>
 				org.ojai.Document doc_<%=cid%> = com.mapr.db.MapRDB.newDocument();
-				String key = null;
+				String key_<%=cid%> = null;
 				<%
 				// Set key/values of the BasicObject
 				for (int i = 0; i < sizeColumns; i++) {
 					IMetadataColumn column = columnList.get(i);
-					
+
 					        String typeToGenerate = JavaTypesManager.getTypeToGenerate(column.getTalendType(), column.isNullable());
 					        String patternValue = column.getPattern() == null || column.getPattern().trim().length() == 0 ? null : column.getPattern();
 					        String rowData = null;
@@ -106,17 +108,17 @@ imports="
 					        else{
 					            rowData = conn.getName()+"."+column.getLabel();
 					        }
-					        
+
 					        String schemaData = null;
 				            if("".equals(pathMap.get(column.getLabel()))){
 				                schemaData=column.getOriginalDbColumnName();
 				            }else{
 				                schemaData=pathMap.get(column.getLabel()).replaceAll("\"","")+"."+column.getOriginalDbColumnName();
 				            }
-					        
+
 	                            %>
 	                           path_<%=cid%> = pathMap_<%=cid%>.get("<%=column.getOriginalDbColumnName()%>");
-	
+
 	                            if (<%=conn.getName() %>.<%=column.getLabel() %> != null) {
                                     doc_<%=cid%>.set(path_<%=cid%>,<%=rowData%>);
 	                            }
@@ -126,6 +128,12 @@ imports="
   				// Get the BasicDBObject
   			}
   		}
+  		// Talaxie: like the other output components, NB_LINE counts the rows written without error, the rows in error
+  		// are counted in NB_LINE_REJECTED (with or without a Reject link), ERROR_MESSAGE and errorCode are filled in,
+  		// the message printed without a Reject link ends with a line break. With "Bulk write", the rows are counted
+  		// when their batch is written; a batch in error counts all its rows as rejected, is printed once, and the
+  		// next batch starts empty (previously: NB_LINE counted the rows in error too, errorCode stayed empty, and
+  		// after a batch in error each following row failed on the closed temporary file).
   		%>
   		try{
   		<%
@@ -149,15 +157,49 @@ imports="
                 }
                 %>
 				table_<%=cid%>.flush();
+				nb_line_<%=cid %> ++;
 		<%}else{%>
-		
 	            out_<%=cid%>.write(doc_<%=cid%>.toString());
 	            bulkCount_<%=cid%>++;
-		     
+		<%}%>
+				}catch(Exception e_<%=cid%>){
+				    globalMap.put("<%=cid%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+				    <%if(dieOnError){%>
+				        throw e_<%=cid%>;
+				    <%}else{%>
+				        whetherReject_<%=cid%> = true;
+				        rejectedCount_<%=cid%>++;
+				    <%
+                        if(rejectConnName != null && rejectColumnList != null && rejectColumnList.size() > 0) {%>
+                            <%=rejectConnName %> = new <%=rejectConnName %>Struct();
+                            <%
+                            for(IMetadataColumn column : columnList) {
+                                %>
+                                <%=rejectConnName%>.<%=column.getLabel()%> = <%=incomingConnName%>.<%=column.getLabel()%>;
+                                <%
+                            }
+                            %>
+                            <%=rejectConnName%>.errorCode = e_<%=cid%>.getClass().getSimpleName();
+                            <%=rejectConnName%>.errorMessage = e_<%=cid%>.getMessage() + " - Line: " + tos_count_<%=node.getUniqueName() %>;
+                            <%
+                        } else {
+                            %>
+                            System.err.println(e_<%=cid%>.getMessage());
+                            <%
+                        }
+				    }
+				    %>
+
+				}
+		<%
+		if(setBulkWrite){
+		%>
 		     if(bulkCount_<%=cid%>>=bulkWriteSize_<%=cid%>){
 		         out_<%=cid%>.close();
-		         java.io.FileInputStream fis_<%=cid%> = new java.io.FileInputStream(temp_<%=cid%>);
-		         org.ojai.json.impl.JsonDocumentStream jds_<%=cid%> = new org.ojai.json.impl.JsonDocumentStream(fis_<%=cid%>,fieldPathTypeMap_<%=cid%>,di_<%=cid%>);
+		         try {
+		             java.io.FileInputStream fis_<%=cid%> = new java.io.FileInputStream(temp_<%=cid%>);
+		             try {
+		                 org.ojai.json.impl.JsonDocumentStream jds_<%=cid%> = new org.ojai.json.impl.JsonDocumentStream(fis_<%=cid%>,fieldPathTypeMap_<%=cid%>,di_<%=cid%>);
 		        <%
 		        if ("INSERT".equalsIgnoreCase(dataAction)){
                 %>
@@ -177,44 +219,30 @@ imports="
                 <%
                 }
                 %>
-		         jds_<%=cid%>.close();
-		         fis_<%=cid%>.close();
-		         
-		         temp_<%=cid%>.delete();
-		         temp_<%=cid%> = java.io.File.createTempFile("tMapROjaiOutput", ".jsontemp");
+		                 jds_<%=cid%>.close();
+		             } finally {
+		                 fis_<%=cid%>.close();
+		             }
+		             nb_line_<%=cid %> += bulkCount_<%=cid%>;
+		         } catch (Exception e_<%=cid%>) {
+		             globalMap.put("<%=cid%>_ERROR_MESSAGE", e_<%=cid%>.getMessage());
+		             <%if(dieOnError){%>
+		             throw e_<%=cid%>;
+		             <%}else{%>
+		             rejectedCount_<%=cid%> += bulkCount_<%=cid%>;
+		             System.err.println(e_<%=cid%>.getMessage());
+		             <%}%>
+		         } finally {
+		             temp_<%=cid%>.delete();
+		             bulkCount_<%=cid%>=0;
+		         }
+		         temp_<%=cid%> = java.io.File.createTempFile("<%=cid%>", ".jsontemp");
 		         out_<%=cid%> = new java.io.BufferedWriter(new java.io.FileWriter(temp_<%=cid%>));
-		         bulkCount_<%=cid%>=0;
 		     }
-		
-		<%}%>
-				}catch(Exception e_<%=cid%>){
-				    <%if(dieOnError){%>
-				        throw e_<%=cid%>;
-				    <%}else{%>
-				        whetherReject_<%=cid%> = true;
-				    <%
-                        if(rejectConnName != null && rejectColumnList != null && rejectColumnList.size() > 0) {%>
-                            <%=rejectConnName %> = new <%=rejectConnName %>Struct();
-                            <%
-                            for(IMetadataColumn column : columnList) {
-                                %>
-                                <%=rejectConnName%>.<%=column.getLabel()%> = <%=incomingConnName%>.<%=column.getLabel()%>;
-                                <%
-                            }
-                            %>
-                            rejectedCount_<%=cid%> =  rejectedCount_<%=cid%>+ 1;
-                            <%=rejectConnName%>.errorMessage = e_<%=cid%>.getMessage() + " - Line: " + tos_count_<%=node.getUniqueName() %>;
-                            <%
-                        } else {
-                            %>
-                            System.err.print(e_<%=cid%>.getMessage());
-                            <%
-                        }
-				    }
-				    %>
-				  
-				}
-				
+		<%
+		}
+		%>
+
 			<%
 		    if(outgoingConns != null && outgoingConns.size() > 0) {
             %>
@@ -222,8 +250,8 @@ imports="
             <%
                 for(IConnection outgoingConn : outgoingConns) {
                     if(rejectConnName == null || (rejectConnName != null && !outgoingConn.getName().equals(rejectConnName))) {
-                        if(outgoingConn.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {  
-                        
+                        if(outgoingConn.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
+
 
                             %>
                             <%=outgoingConn.getName()%> = new <%=outgoingConn.getName()%>Struct();
@@ -243,5 +271,4 @@ imports="
             <%
         }
         %>
-				nb_line_<%=cid %> ++;
-				
+

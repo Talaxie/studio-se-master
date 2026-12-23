@@ -16,9 +16,24 @@ imports="
 
     log4jFileUtil.componentStartInfo(thbase.getNode());
 
+    // Talaxie: with the connection of a tMapRDBConnection and a table namespace mapping, the component opens its own
+    // connection from a copy of its configuration, with the mapping, closed at its end (previously: mapping ignored).
+    final boolean ownMappingConnection = thbaseOutput.useExistingConnection() && thbaseOutput.isSetTableNsMapping()
+        && thbaseOutput.getTableNsMapping() != null && !thbaseOutput.getTableNsMapping().trim().isEmpty()
+        && ((thbaseOutput.getHbaseDistrib() != null && thbaseOutput.getHbaseDistrib().doSupportMapRDB())
+            || node.getComponent().getName().startsWith("tMapRDB"));
+
    if(!thbaseOutput.useExistingConnection()){
  %>
      <%@ include file="@{org.talend.designer.components.bigdata}/components/templates/HBase/CreateHBaseConnection.javajet"%>
+ <% } else if (ownMappingConnection) { %>
+ org.apache.hadoop.conf.Configuration existingConf_<%=cid%> = (org.apache.hadoop.conf.Configuration) globalMap.get("conn_<%=thbaseOutput.getExistingConnection()%>");
+ if (existingConf_<%=cid%> == null) {
+     throw new RuntimeException("<%=cid%>'s connection is null!");
+ }
+ org.apache.hadoop.conf.Configuration config<%=cid%> = new org.apache.hadoop.conf.Configuration(existingConf_<%=cid%>);
+ config<%=cid%>.set("hbase.table.namespace.mappings", <%=thbaseOutput.getTableNsMapping()%>);
+ org.apache.hadoop.hbase.client.Connection connection_<%=cid%> = org.apache.hadoop.hbase.client.ConnectionFactory.createConnection(config<%=cid%>);
  <% } else { %>
  org.apache.hadoop.hbase.client.Connection connection_<%=cid%> = (org.apache.hadoop.hbase.client.Connection) globalMap.get("connection_<%=thbaseOutput.getExistingConnection()%>");
  <% } %>
@@ -30,21 +45,23 @@ int nb_line_<%=cid%> = 0;
 <%
 // Talaxie: the table action is also done with a namespace, on "namespace:table" (previously: hidden and ignored
 // when "Specify namespace" was checked).
+// Talaxie: variables named after the component (previously: two outputs in the same subjob, after a tReplicate for
+// example, declared them twice and the job did not compile).
 %>
 //set familyParametersList
-java.util.List<java.util.Map<String, String>> familyParameters = new java.util.ArrayList();
-java.util.Map map2 = null;
+java.util.List<java.util.Map<String, String>> familyParameters_<%=cid%> = new java.util.ArrayList();
+java.util.Map map2_<%=cid%> = null;
 <%
 for (Map map: thbaseOutput.getFamilyParameters()){
 %>
-    map2 = new java.util.HashMap();
+    map2_<%=cid%> = new java.util.HashMap();
 <%
     for (Map.Entry<String, String> entry : (Iterable<Map.Entry<String, String>>) map.entrySet()) {
 %>
-        map2.put("<%=entry.getKey()%>",<%=entry.getValue()%>);
+        map2_<%=cid%>.put("<%=entry.getKey()%>",<%=entry.getValue()%>);
 <%
      } %>
-     familyParameters.add(map2);
+     familyParameters_<%=cid%>.add(map2_<%=cid%>);
 <% }
 %>
 // table action
@@ -55,7 +72,7 @@ org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseTable
 .namespaceName(<%=thbaseOutput.getNamespace().isEmpty() ? "\"\"" : thbaseOutput.getNamespace()%>)
 .tableName(<%=thbaseOutput.getTableName()%>)
 .tableAction("<%=thbaseOutput.getTableAction()%>")
-.addAllFamilyParameters(familyParameters)
+.addAllFamilyParameters(familyParameters_<%=cid%>)
 .regionSplitKeys("")
 .createTableFunction(((tableName, admin, families, regionSplitKeysByteArr)->{
         <% if (thbaseOutput.isHBase2x()){ %>
@@ -78,14 +95,14 @@ org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseTable
 .doTableAction();
 
 
-String tableNameString = <%=thbaseOutput.getTableName()%>;
+String tableNameString_<%=cid%> = <%=thbaseOutput.getTableName()%>;
 <%
 // Talaxie: only with a namespace parameter (tMapRDB* have none: previously `if (false && !"".equals())`, which
 // does not compile).
 if (thbaseOutput.isSpecifyNamespace()) {
 %>
 if (!"".equals(<%=thbaseOutput.getNamespace()%>)) {
-    tableNameString = <%=thbaseOutput.getNamespace()%> + ":" + tableNameString;
+    tableNameString_<%=cid%> = <%=thbaseOutput.getNamespace()%> + ":" + tableNameString_<%=cid%>;
 }
 <%
 }
@@ -96,12 +113,12 @@ if (!thbaseOutput.isHBase2x()) {
 %>
     org.apache.hadoop.hbase.client.HTable table_<%=cid%> = null;
     table_<%=cid%> = new org.apache.hadoop.hbase.client.HTable(
-                    org.apache.hadoop.hbase.TableName.valueOf(tableNameString),
+                    org.apache.hadoop.hbase.TableName.valueOf(tableNameString_<%=cid%>),
                     connection_<%=cid%>);
 <%
 } else {
 %>
-    org.apache.hadoop.hbase.client.Table table_<%=cid%> = connection_<%=cid%>.getTable(org.apache.hadoop.hbase.TableName.valueOf(tableNameString));
+    org.apache.hadoop.hbase.client.Table table_<%=cid%> = connection_<%=cid%>.getTable(org.apache.hadoop.hbase.TableName.valueOf(tableNameString_<%=cid%>));
 <%
 }
 %>

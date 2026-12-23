@@ -26,8 +26,34 @@
 	String table   = ElementParameterParser.getValue(node, "__TABLE__");
 	String partitionKey = ElementParameterParser.getValue(node, "__PARTITION_KEY__");
 	String sortKey = ElementParameterParser.getValue(node, "__SORT_KEY__");
-	long rcu = Long.parseLong(ElementParameterParser.getValue(node, "__RCU__"));
-	long wcu = Long.parseLong(ElementParameterParser.getValue(node, "__WCU__"));
+	// Throughput: a whole number is written as it is, any other expression (context.rcu...) is read at run time
+	String rcu = ElementParameterParser.getValue(node, "__RCU__");
+	String wcu = ElementParameterParser.getValue(node, "__WCU__");
+	try {
+		rcu = String.valueOf(Long.parseLong(rcu));
+	} catch (NumberFormatException e) {
+		if (rcu == null || rcu.trim().isEmpty()) {
+			throw e;
+		}
+		rcu = "Long.parseLong(String.valueOf(" + rcu + ").trim())";
+	}
+	try {
+		wcu = String.valueOf(Long.parseLong(wcu));
+	} catch (NumberFormatException e) {
+		if (wcu == null || wcu.trim().isEmpty()) {
+			throw e;
+		}
+		wcu = "Long.parseLong(String.valueOf(" + wcu + ").trim())";
+	}
+	// Key names: a simple literal ("id") is compared with the Db Column of the columns at generation; any other
+	// expression is compared at run time with partitionKeyName_/sortKeyName_ (also read by the main part).
+	boolean hasSortKey = sortKey != null && !sortKey.isEmpty() && !sortKey.equals("\"\"");
+	String partitionKeyTrimmed = partitionKey == null ? "" : partitionKey.trim();
+	String sortKeyTrimmed = sortKey == null ? "" : sortKey.trim();
+	String partitionKeyLiteral = partitionKeyTrimmed.matches("\"[^\"\\\\]*\"") ? partitionKeyTrimmed.substring(1, partitionKeyTrimmed.length() - 1) : null;
+	String sortKeyLiteral = sortKeyTrimmed.matches("\"[^\"\\\\]*\"") ? sortKeyTrimmed.substring(1, sortKeyTrimmed.length() - 1) : null;
+	boolean partitionKeyAtRuntime = partitionKeyLiteral == null;
+	boolean sortKeyAtRuntime = hasSortKey && sortKeyLiteral == null;
 	boolean isLog4jEnabled = ("true").equals(ElementParameterParser.getValue(node.getProcess(), "__LOG4J_ACTIVATE__"));
 	final String AWSTracker = org.talend.core.utils.TrackerUtil.getAWSTracker();
   	
@@ -43,10 +69,16 @@
 int nb_line_<%=cid %> = 0;
 
 <%@ include file="@{org.talend.designer.components.localprovider}/components/templates/Amazon/CredentialsProvider.javajet"%>	
+<%	if(assumeRole) { %>
+// the temporary credentials are taken: the STS client is no longer needed
+stsClient_<%=cid%>.shutdown();
+<%	} %>
 com.amazonaws.services.dynamodbv2.AmazonDynamoDBClient dynamoDBClient_<%=cid%> = new com.amazonaws.services.dynamodbv2.AmazonDynamoDBClient(
     credentialsProvider_<%=cid%>,		
     com.amazonaws.PredefinedClientConfigurations.dynamoDefault().withUserAgent("<%=AWSTracker%>")
     );
+// shut down by the end part, or by the finally part if the subjob stops before
+resourceMap.put("dynamoDBClient_<%=cid%>", dynamoDBClient_<%=cid%>);
    
 <%	if(useEndPoint)	{	%>
 		dynamoDBClient_<%=cid%> = dynamoDBClient_<%=cid%>.withEndpoint(<%=endPoint%>);
@@ -58,6 +90,13 @@ com.amazonaws.services.dynamodbv2.AmazonDynamoDBClient dynamoDBClient_<%=cid%> =
 					
 com.amazonaws.services.dynamodbv2.document.DynamoDB dynamoDB_<%=cid%> = new com.amazonaws.services.dynamodbv2.document.DynamoDB(dynamoDBClient_<%=cid%>);
 com.amazonaws.services.dynamodbv2.document.Table table_<%=cid%> = dynamoDB_<%=cid%>.getTable(<%=table%>);
+<%	if(partitionKeyAtRuntime) { %>
+// key name given by an expression: compared with the Db Column of the key columns at run time
+String partitionKeyName_<%=cid%> = <%=partitionKey%>;
+<%	}
+	if(sortKeyAtRuntime) { %>
+String sortKeyName_<%=cid%> = <%=sortKey%>;
+<%	} %>
 
 <%	if(!"NONE".equalsIgnoreCase(tableAction))	{	%>
 
@@ -73,17 +112,37 @@ com.amazonaws.services.dynamodbv2.document.Table table_<%=cid%> = dynamoDB_<%=ci
 	   <%
 		for (int i = 0; i < outPutColumns.size(); i++) {
 			IMetadataColumn column = outPutColumns.get(i);
-			if(column.isKey()) {				
+			// Only the columns of the partition key and of the sort key (checked Key) are defined, by their Db Column:
+			// the name known at generation (simple literal), or compared at run time with the key name
+			String dbName = column.getOriginalDbColumnName();
+			boolean partitionColumn = column.isKey() && !partitionKeyAtRuntime && dbName.equals(partitionKeyLiteral);
+			boolean sortColumn = column.isKey() && hasSortKey && !sortKeyAtRuntime && dbName.equals(sortKeyLiteral);
+			String runtimeTest = null;
+			if (column.isKey() && !partitionColumn && !sortColumn) {
+				if (partitionKeyAtRuntime) {
+					runtimeTest = "\"" + dbName + "\".equals(partitionKeyName_" + cid + ")";
+				}
+				if (sortKeyAtRuntime) {
+					runtimeTest = (runtimeTest == null ? "" : runtimeTest + " || ") + "\"" + dbName + "\".equals(sortKeyName_" + cid + ")";
+				}
+			}
+			if(partitionColumn || sortColumn || runtimeTest != null) {
 				JavaType javaType = JavaTypesManager.getJavaTypeFromId(column.getTalendType());
+				if (runtimeTest != null) {
+		%>
+					if (<%=runtimeTest%>) {
+		<%
+				}
 				 // For the more details on the below type mapping
 				 // see http://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBMapper.DataTypes.html
 				 //
 				 // String and Date type are converted to ScalarAttributeType.S
 				 // The Date values are stored as ISO-8601 formatted strings.
 				 // We use the Talend Date pattern defined by the user to store the date
-				 if (javaType == JavaTypesManager.STRING || javaType == JavaTypesManager.DATE) {
+				 // A Character is written as a text, a byte array as a binary
+				 if (javaType == JavaTypesManager.STRING || javaType == JavaTypesManager.DATE || javaType == JavaTypesManager.CHARACTER) {
 		%>		
-					attributeDefinitions_<%=cid%>.add(new com.amazonaws.services.dynamodbv2.model.AttributeDefinition("<%=column.getLabel()%>", 
+					attributeDefinitions_<%=cid%>.add(new com.amazonaws.services.dynamodbv2.model.AttributeDefinition("<%=dbName%>",
 					com.amazonaws.services.dynamodbv2.model.ScalarAttributeType.S));
 				
 		<%
@@ -92,13 +151,24 @@ com.amazonaws.services.dynamodbv2.document.Table table_<%=cid%> = dynamoDB_<%=ci
                             || javaType == JavaTypesManager.LONG
                             || javaType == JavaTypesManager.INTEGER
                             || javaType == JavaTypesManager.SHORT
+                            || javaType == JavaTypesManager.BYTE
                             || javaType == JavaTypesManager.DOUBLE
                             || javaType == JavaTypesManager.FLOAT
                             || javaType == JavaTypesManager.BOOLEAN) {
 		%>
-					attributeDefinitions_<%=cid%>.add(new com.amazonaws.services.dynamodbv2.model.AttributeDefinition("<%=column.getLabel()%>",
+					attributeDefinitions_<%=cid%>.add(new com.amazonaws.services.dynamodbv2.model.AttributeDefinition("<%=dbName%>",
 					com.amazonaws.services.dynamodbv2.model.ScalarAttributeType.N));			
 			<%	
+				} else if (javaType == JavaTypesManager.BYTE_ARRAY) {
+		%>
+					attributeDefinitions_<%=cid%>.add(new com.amazonaws.services.dynamodbv2.model.AttributeDefinition("<%=dbName%>",
+					com.amazonaws.services.dynamodbv2.model.ScalarAttributeType.B));
+			<%
+				}
+				if (runtimeTest != null) {
+		%>
+					}
+		<%
 				}								
 			}
 		}

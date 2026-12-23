@@ -26,6 +26,7 @@ imports="
 	boolean useKeytab = "true".equals(ElementParameterParser.getValue(node, "__USE_KEYTAB__"));
 	String userPrincipal = ElementParameterParser.getValue(node, "__PRINCIPAL__");
 	String keytabPath = ElementParameterParser.getValue(node, "__KEYTAB_PATH__");
+	boolean isLog4jEnabled = ("true").equals(ElementParameterParser.getValue(node.getProcess(), "__LOG4J_ACTIVATE__"));
     List<? extends IConnection> inConns = node.getIncomingConnections(EConnectionType.FLOW_MAIN);
 
     IConnection inConn = null;
@@ -50,6 +51,9 @@ imports="
 <%
     for (Map<String, String> pathElement : mappings) {
         String schemaColumn = pathElement.get("SCHEMA_COLUMN");
+        if (columnMap.get(schemaColumn) == null) {
+            continue; // Talaxie: line of a column no longer in the schema
+        }
         String dbColumn = (columnMap.get(schemaColumn)).getOriginalDbColumnName();
 %>
 
@@ -71,7 +75,14 @@ imports="
 		        boolean result = true;
 		    
 		        Process process = Runtime.getRuntime().exec(arg0);
+<%
+				// Talaxie: only when Log4j is enabled (previously: `log` unknown, the job did not compile).
+				if (isLog4jEnabled) {
+%>
 				log.debug("Commend: " + java.util.Arrays.asList(arg0).toString());
+<%
+				}
+%>
 		        if(UsePwd){
 		            java.io.PrintWriter pwout = new java.io.PrintWriter(process.getOutputStream());
 		        <%if(!useKeytab){

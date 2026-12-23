@@ -52,6 +52,55 @@
 			firstConnName = out.getName();
 		}
     }
+
+	// Names typed in the tables (key column, column, name and placeholders): taken without their quotes when they are
+	// written between quotes (a new row reads "newLine"); value placeholders made unique and valid (letters, digits, _)
+	class DynamoDBNames {
+		java.util.Set<String> usedValueNames = new java.util.HashSet<String>();
+
+		String unquoted(String name) {
+			if (name != null && name.trim().matches("\"[^\"\\\\]*\"")) {
+				return name.trim().substring(1, name.trim().length() - 1);
+			}
+			return name;
+		}
+
+		// base of the two value placeholders of a condition (base_1, base_2), not used by another condition
+		String valueBase(String prefix, String column) {
+			String base = prefix + String.valueOf(column).replaceAll("[^A-Za-z0-9_]", "_");
+			String unique = base;
+			for (int n = 2; usedValueNames.contains(unique + "_1") || usedValueNames.contains(unique + "_2"); n++) {
+				unique = base + "_" + n;
+			}
+			usedValueNames.add(unique + "_1");
+			usedValueNames.add(unique + "_2");
+			return unique;
+		}
+	}
+	DynamoDBNames names = new DynamoDBNames();
+	List<Map<String, String>> unquotedNameMap = new java.util.ArrayList<Map<String, String>>();
+	for(Map<String,String> subNameMap : nameMap) {
+		Map<String, String> row = new java.util.HashMap<String, String>(subNameMap);
+		row.put("PLACEHOLDER", names.unquoted(subNameMap.get("PLACEHOLDER")));
+		row.put("NAME", names.unquoted(subNameMap.get("NAME")));
+		// a row without name or placeholder (a new row) is left out
+		if (row.get("NAME") == null || row.get("NAME").trim().isEmpty() || row.get("PLACEHOLDER") == null || row.get("PLACEHOLDER").trim().isEmpty()) {
+			continue;
+		}
+		unquotedNameMap.add(row);
+	}
+	nameMap = unquotedNameMap;
+	List<Map<String, String>> unquotedValueMap = new java.util.ArrayList<Map<String, String>>();
+	for(Map<String,String> subValueMap : valueMap) {
+		Map<String, String> row = new java.util.HashMap<String, String>(subValueMap);
+		row.put("PLACEHOLDER", names.unquoted(subValueMap.get("PLACEHOLDER")));
+		if (row.get("PLACEHOLDER") == null || row.get("PLACEHOLDER").trim().isEmpty()) {
+			continue;
+		}
+		names.usedValueNames.add(row.get("PLACEHOLDER"));
+		unquotedValueMap.add(row);
+	}
+	valueMap = unquotedValueMap;
 	%>
 	int nb_line_<%=cid %> = 0;
 	
@@ -64,11 +113,17 @@
 		%>
 
 			<%@ include file="@{org.talend.designer.components.localprovider}/components/templates/Amazon/CredentialsProvider.javajet"%>
+			<%if(assumeRole){%>
+			// the temporary credentials are taken: the STS client is no longer needed
+			stsClient_<%=cid%>.shutdown();
+			<%}%>
 
 			com.amazonaws.services.dynamodbv2.AmazonDynamoDBClient dynamoDBClient_<%=cid%> = new com.amazonaws.services.dynamodbv2.AmazonDynamoDBClient(
 				credentialsProvider_<%=cid%>,
 				com.amazonaws.PredefinedClientConfigurations.dynamoDefault().withUserAgent("<%=AWSTracker%>")
 			);
+			// shut down by the end part, or by the finally part if the subjob stops before
+			resourceMap.put("dynamoDBClient_<%=cid%>", dynamoDBClient_<%=cid%>);
    
 			if(<%=useEndPoint%>)
 			{
@@ -88,6 +143,35 @@
 			<%if(useIndex){%>
 			com.amazonaws.services.dynamodbv2.document.Index index_<%=cid%> = table_<%=cid%>.getIndex(<%=index%>);
 			<%}%>
+			<%
+			boolean hasDateColumn = false;
+			for (IMetadataColumn column : columnList) {
+				hasDateColumn |= JavaTypesManager.getJavaTypeFromId(column.getTalendType()) == JavaTypesManager.DATE;
+			}
+			if(firstConnName.length() > 0 && hasDateColumn){
+			%>
+			// A date text is read in UTC, the time zone in which tDynamoDBOutput writes it (FormatterUtils.format_DateInUTC):
+			// the date format that ParserUtils.parseTo_Date takes for the pattern is set to UTC while it parses
+			class DateInUTC_<%=cid%> {
+				java.util.Date parse(String text, String pattern) {
+					String formatPattern = pattern == null ? routines.system.Constant.dateDefaultPattern : pattern;
+					if ("yyyy-MM-dd'T'HH:mm:ss'000Z'".equals(formatPattern)) {
+						formatPattern = "yyyy-MM-dd'T'HH:mm:ss";
+					}
+					java.text.DateFormat format = routines.system.FastDateParser.getInstance(formatPattern);
+					java.util.TimeZone zone = format.getTimeZone();
+					format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+					try {
+						return ParserUtils.parseTo_Date(text, pattern);
+					} finally {
+						format.setTimeZone(zone);
+					}
+				}
+			}
+			DateInUTC_<%=cid%> dateInUTC_<%=cid%> = new DateInUTC_<%=cid%>();
+			<%
+			}
+			%>
 		
 
 		<%
@@ -132,15 +216,12 @@
 					String reservedKeyPlaceHolder = null;
 					String valuePlaceHolder1 = null;
 					String valuePlaceHolder2 = null;
-					String keyColumn = subExpression.get("KEY_COLUMN");
+					String keyColumn = names.unquoted(subExpression.get("KEY_COLUMN"));
 					
-					String validKeyColumnStrForValuePlaceHolder = keyColumn;
-					if(keyColumn!=null && keyColumn.contains("#")) {
-						validKeyColumnStrForValuePlaceHolder = keyColumn.replace("#", "_");
-					}
+					String validKeyColumnStrForValuePlaceHolder = names.valueBase(":keyCondition_", keyColumn);
 
-					valuePlaceHolder1 = ":keyCondition_" + validKeyColumnStrForValuePlaceHolder +"_1";
-					valuePlaceHolder2 = ":keyCondition_" + validKeyColumnStrForValuePlaceHolder +"_2";
+					valuePlaceHolder1 = validKeyColumnStrForValuePlaceHolder +"_1";
+					valuePlaceHolder2 = validKeyColumnStrForValuePlaceHolder +"_2";
 				
 					for(Map<String,String> subNameMap : nameMap){
 						String placeholder = subNameMap.get("PLACEHOLDER");
@@ -233,15 +314,12 @@
 						String reservedKeyPlaceHolder = null;
 						String valuePlaceHolder1 = null;
 						String valuePlaceHolder2 = null;
-						String columnName = subExpression.get("COLUMN_NAME");
+						String columnName = names.unquoted(subExpression.get("COLUMN_NAME"));
 						
-						String validColumnNameStrForValuePlaceHolder = columnName;
-						if(columnName!=null && columnName.contains("#")) {
-							validColumnNameStrForValuePlaceHolder = columnName.replace("#", "_");
-						}
+						String validColumnNameStrForValuePlaceHolder = names.valueBase(":filter_", columnName);
 					
-						valuePlaceHolder1 = ":filter_" + validColumnNameStrForValuePlaceHolder +"_1";
-						valuePlaceHolder2 = ":filter_" + validColumnNameStrForValuePlaceHolder +"_2";					
+						valuePlaceHolder1 = validColumnNameStrForValuePlaceHolder +"_1";
+						valuePlaceHolder2 = validColumnNameStrForValuePlaceHolder +"_2";					
 						
 						for(Map<String,String> subNameMap : nameMap){
 							String placeholder = subNameMap.get("PLACEHOLDER");
@@ -386,15 +464,12 @@
 						String reservedKeyPlaceHolder = null;
 						String valuePlaceHolder1 = null;
 						String valuePlaceHolder2 = null;
-						String columnName = subExpression.get("COLUMN_NAME");
+						String columnName = names.unquoted(subExpression.get("COLUMN_NAME"));
 						
-						String validColumnNameStrForValuePlaceHolder = columnName;
-						if(columnName!=null && columnName.contains("#")) {
-							validColumnNameStrForValuePlaceHolder = columnName.replace("#", "_");
-						}
+						String validColumnNameStrForValuePlaceHolder = names.valueBase(":filter_", columnName);
 						
-						valuePlaceHolder1 = ":filter_" + validColumnNameStrForValuePlaceHolder +"_1";
-						valuePlaceHolder2 = ":filter_" + validColumnNameStrForValuePlaceHolder +"_2";
+						valuePlaceHolder1 = validColumnNameStrForValuePlaceHolder +"_1";
+						valuePlaceHolder2 = validColumnNameStrForValuePlaceHolder +"_2";
 						
 						for(Map<String,String> subNameMap : nameMap){
 							String placeholder = subNameMap.get("PLACEHOLDER");
@@ -537,8 +612,13 @@
 						if(valueObj_<%=cid%>!=null && valueObj_<%=cid%>.toString().length() > 0) {
 <%
 							if(javaType == JavaTypesManager.DATE) {
+								// a number is a time in milliseconds since 1970; a text is read with the pattern, in UTC
 %>
-								<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_Date((String)valueObj_<%=cid%>, <%= patternValue %>);
+								if (valueObj_<%=cid%> instanceof Number) {
+									<%=firstConnName %>.<%=column.getLabel() %> = new java.util.Date(((Number) valueObj_<%=cid%>).longValue());
+								} else {
+									<%=firstConnName %>.<%=column.getLabel() %> = dateInUTC_<%=cid%>.parse(valueObj_<%=cid%>.toString(), <%= patternValue %>);
+								}
 <%
 							}else if(javaType == JavaTypesManager.BYTE_ARRAY) {
 %>
@@ -548,26 +628,26 @@
 %>
 								<%=firstConnName %>.<%=column.getLabel() %> = valueObj_<%=cid%>.toString();
 <%
-							} else if (javaType == JavaTypesManager.INTEGER){
+							} else if (javaType == JavaTypesManager.INTEGER || javaType == JavaTypesManager.LONG
+									|| javaType == JavaTypesManager.SHORT || javaType == JavaTypesManager.BYTE){
+								// a DynamoDB number comes as a BigDecimal: its decimals are dropped (as tMongoDBInput does),
+								// a value out of the range of the type stops the component (ArithmeticException)
+								String exact = javaType == JavaTypesManager.INTEGER ? "intValueExact" : javaType == JavaTypesManager.LONG ? "longValueExact"
+										: javaType == JavaTypesManager.SHORT ? "shortValueExact" : "byteValueExact";
 %>
-								if (valueObj_<%=cid%>.getClass().equals(Double.class)) {
-									<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_Double(valueObj_<%=cid%>.toString()).intValue();
+								if (valueObj_<%=cid%> instanceof java.math.BigDecimal) {
+									<%=firstConnName %>.<%=column.getLabel() %> = ((java.math.BigDecimal) valueObj_<%=cid%>).setScale(0, java.math.RoundingMode.DOWN).<%=exact%>();
 								} else {
 									<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_<%=typeToGenerate %>(valueObj_<%=cid%>.toString());
 								}
 <%
-							} else if (javaType == JavaTypesManager.LONG){
+							} else if (javaType == JavaTypesManager.LIST){
+								// a DynamoDB list (L) comes as a java.util.List, a set (SS, NS, BS) as a java.util.Set
 %>	
-								if (valueObj_<%=cid%>.getClass().equals(Double.class)) {
-									<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_Double(valueObj_<%=cid%>.toString()).longValue();
-								} else {
-									<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_<%=typeToGenerate %>(valueObj_<%=cid%>.toString());
-								}
-<%
-							} else if (javaType == JavaTypesManager.SHORT){
-%>
-								if (valueObj_<%=cid%>.getClass().equals(Double.class)) {
-									<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_Double(valueObj_<%=cid%>.toString()).shortValue();
+								if (valueObj_<%=cid%> instanceof java.util.List) {
+									<%=firstConnName %>.<%=column.getLabel() %> = (java.util.List) valueObj_<%=cid%>;
+								} else if (valueObj_<%=cid%> instanceof java.util.Collection) {
+									<%=firstConnName %>.<%=column.getLabel() %> = new java.util.ArrayList<Object>((java.util.Collection<?>) valueObj_<%=cid%>);
 								} else {
 									<%=firstConnName %>.<%=column.getLabel() %> = ParserUtils.parseTo_<%=typeToGenerate %>(valueObj_<%=cid%>.toString());
 								}

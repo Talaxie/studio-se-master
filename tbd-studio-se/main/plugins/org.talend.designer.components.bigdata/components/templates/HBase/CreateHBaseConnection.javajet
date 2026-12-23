@@ -72,12 +72,31 @@
 
 	// create hbase configuration
 	java.util.Optional<org.apache.hadoop.conf.Configuration> global_conf_<%=cid%> = java.util.Optional.ofNullable((org.apache.hadoop.conf.Configuration)globalMap.get("conn_"+"<%=thbase.getExistingConnection()%>"));
-org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseConnection immutableTHbaseConnection = org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseConnection.builder()
+<%
+	// Talaxie: variable named after the component (previously: two components in the same subjob, two tMapRDBOutput
+	// after a tReplicate for example, declared it twice and the job did not compile).
+%>
+org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseConnection immutableTHbaseConnection_<%=cid%> = org.talend.bigdata.core.di.components.hbase.ImmutableTHbaseConnection.builder()
 .globalConfiguration(global_conf_<%=cid%>)
 <%
 for (Map.Entry<String, String> entry : thbase.getConnectionConfiguration().entrySet()) {
+	// Talaxie: THBaseConfiguration gives this key without quotes (the job did not compile): written below.
+	if ("hbase.table.namespace.mappings".equals(entry.getKey())) {
+		continue;
+	}
 %>
   .putHBaseConfigurationOptions(<%=entry.getKey()%>,<%=entry.getValue()%>)
+<%
+}
+// Talaxie: MapR-DB table namespace mapping, also for the tMapRDB* components, which only have the Custom distribution
+// where doSupportMapRDB() is false (previously: ignored).
+boolean mapRDBTableNsMapping = !thbase.useExistingConnection() && thbase.isSetTableNsMapping()
+	&& thbase.getTableNsMapping() != null && !thbase.getTableNsMapping().trim().isEmpty()
+	&& ((thbase.getHbaseDistrib() != null && thbase.getHbaseDistrib().doSupportMapRDB())
+		|| thbase.getNode().getComponent().getName().startsWith("tMapRDB"));
+if (mapRDBTableNsMapping) {
+%>
+  .putHBaseConfigurationOptions("hbase.table.namespace.mappings",<%=thbase.getTableNsMapping()%>)
 <%
 }
 %>
@@ -139,10 +158,10 @@ for (Map.Entry<String, String> entry : thbase.getConnectionConfiguration().entry
             }
 		}
 		%>
-		immutableTHbaseConnection.createConfiguration();
-        org.apache.hadoop.conf.Configuration config<%=cid%> = immutableTHbaseConnection.getConfiguration();
-        immutableTHbaseConnection.createConnection();
-        org.apache.hadoop.hbase.client.Connection connection_<%=cid%> = immutableTHbaseConnection.getConnection();
+		immutableTHbaseConnection_<%=cid%>.createConfiguration();
+        org.apache.hadoop.conf.Configuration config<%=cid%> = immutableTHbaseConnection_<%=cid%>.getConfiguration();
+        immutableTHbaseConnection_<%=cid%>.createConnection();
+        org.apache.hadoop.hbase.client.Connection connection_<%=cid%> = immutableTHbaseConnection_<%=cid%>.getConnection();
 	<% }
 %>
 

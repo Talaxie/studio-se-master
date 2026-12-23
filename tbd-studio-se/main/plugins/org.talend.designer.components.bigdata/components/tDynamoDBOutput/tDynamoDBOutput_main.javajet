@@ -43,6 +43,16 @@
 	if (!conn.getLineStyle().hasConnectionCategory(IConnectionCategory.DATA)) {
 		return "";
 	}
+
+	// Key names: a simple literal ("id") is compared with the Db Column of the columns at generation; any other
+	// expression is compared at run time with partitionKeyName_/sortKeyName_ (set in the begin part).
+	boolean hasSortKey = sortKey != null && !sortKey.isEmpty() && !sortKey.equals("\"\"");
+	String partitionKeyTrimmed = partitionKey == null ? "" : partitionKey.trim();
+	String sortKeyTrimmed = sortKey == null ? "" : sortKey.trim();
+	String partitionKeyLiteral = partitionKeyTrimmed.matches("\"[^\"\\\\]*\"") ? partitionKeyTrimmed.substring(1, partitionKeyTrimmed.length() - 1) : null;
+	String sortKeyLiteral = sortKeyTrimmed.matches("\"[^\"\\\\]*\"") ? sortKeyTrimmed.substring(1, sortKeyTrimmed.length() - 1) : null;
+	boolean partitionKeyAtRuntime = partitionKeyLiteral == null;
+	boolean sortKeyAtRuntime = hasSortKey && sortKeyLiteral == null;
 %>
 
 Object partitionKeyValue_<%=cid%>	= null;
@@ -60,29 +70,66 @@ java.util.Map<String, Boolean> dbTypeJSONMap_<%=cid%> = new java.util.HashMap<>(
 		boolean isDate		= (javaType == JavaTypesManager.DATE);
 		boolean isString	= (javaType == JavaTypesManager.STRING);
 		boolean isByteArray	= (javaType == JavaTypesManager.BYTE_ARRAY);
+		boolean isCharacter	= (javaType == JavaTypesManager.CHARACTER);
+		// a primitive (int, double, boolean...) is never null: no null test on it
+		boolean isPrimitive	= JavaTypesManager.isJavaPrimitiveType(column.getTalendType(), column.isNullable());
+		// value written for a key: a Character is written as a text (the SDK refuses java.lang.Character)
+		String keyValue		= isCharacter ? (isPrimitive ? "String.valueOf(" + columnNode + ")" : "(" + columnNode + " == null ? null : String.valueOf(" + columnNode + "))") : columnNode;
+		// value written for another column, inside the test of null
+		String itemValue	= isCharacter ? "String.valueOf(" + columnNode + ")" : columnNode;
 
         isJSONList.add(new String[]{name, isJSON});
 
+		// Is the column the partition key or the sort key: known at generation (simple literal) or tested at run time
+		int partitionMatch = !column.isKey() ? 0 : partitionKeyAtRuntime ? 2 : (column.getOriginalDbColumnName().equals(partitionKeyLiteral) ? 1 : 0);
+		int sortMatch = !column.isKey() || !hasSortKey ? 0 : sortKeyAtRuntime ? 2 : (column.getOriginalDbColumnName().equals(sortKeyLiteral) ? 1 : 0);
+		// Branches of the column: 'P' partition key, 'S' sort key, 'O' other item; a branch tested at run time
+		// has its condition, the last one has none (a single branch without condition is written alone)
+		List<Character> branches = new java.util.ArrayList<Character>();
+		List<String> conditions = new java.util.ArrayList<String>();
+		if (partitionMatch == 1) {
+			branches.add('P'); conditions.add(null);
+		} else {
+			if (partitionMatch == 2) {
+				branches.add('P'); conditions.add(name + ".equals(partitionKeyName_" + cid + ")");
+			}
+			if (sortMatch == 1) {
+				branches.add('S'); conditions.add(null);
+			} else {
+				if (sortMatch == 2) {
+					branches.add('S'); conditions.add(name + ".equals(sortKeyName_" + cid + ")");
+				}
+				branches.add('O'); conditions.add(null);
+			}
+		}
+		for (int b = 0; b < branches.size(); b++) {
+			char branch = branches.get(b);
+			String condition = conditions.get(b);
+			if (condition != null) { %>
+			<%=b == 0 ? "" : "} else "%>if (<%=condition%>) {
+<%			} else if (b > 0) { %>
+			} else {
+<%			}
 		// This is the Hash Key
-		if(column.isKey() &&  name.equals(partitionKey)){ 
+		if(branch == 'P'){
 	
 			 if(isDate){ %>
 		 			partitionKeyValue_<%=cid%> = FormatterUtils.format_DateInUTC(<%=columnNode%>,  <%=column.getPattern()%>);
 			 <% } else { %>
-				 	partitionKeyValue_<%=cid%> = <%=columnNode%>;
+				 	partitionKeyValue_<%=cid%> = <%=keyValue%>;
 			 <% } 
-		
+		}
 		// This is the Range Key
- 		}else if(column.isKey() &&  name.equals(sortKey)){
+ 		if(branch == 'S'){
  			
  			if(isDate){ %>
 		 			sortKeyValue_<%=cid%> = FormatterUtils.format_DateInUTC(<%=columnNode%>,  <%=column.getPattern()%>);
 			 <% } else { %>
-				 	sortKeyValue_<%=cid%> = <%=columnNode%>;
+				 	sortKeyValue_<%=cid%> = <%=keyValue%>;
 			 <% }
-		
+		}
  		// Other row items 
-		}else {
+		if(branch == 'O') {
 			   // Handle Nullable Items (also if String is empty we submitted as null)
 			   if(column.isNullable()) {  %>
 			   
@@ -92,9 +139,15 @@ java.util.Map<String, Boolean> dbTypeJSONMap_<%=cid%> = new java.util.HashMap<>(
 			   			<% if(isDate){ %>
 					 			mapValues_<%=cid%>.put(<%=name%>, FormatterUtils.format_DateInUTC(<%=columnNode%>,  <%=column.getPattern()%>));
 						 <% } else { %>
-							 	mapValues_<%=cid%>.put(<%=name%>, <%=columnNode%>);
+							 	mapValues_<%=cid%>.put(<%=name%>, <%=itemValue%>);
 						 <% } %> 
 			   		}
+			<% }
+				// A primitive mandatory column always has a value
+			   else if(isPrimitive) { %>
+
+					mapValues_<%=cid%>.put(<%=name%>, <%=itemValue%>);
+
 			<% }
 				// Handle the mandatory column (if columns are null or string empty we ignore them)  
 			   else { %>
@@ -103,12 +156,16 @@ java.util.Map<String, Boolean> dbTypeJSONMap_<%=cid%> = new java.util.HashMap<>(
 						<% if(isDate){ %>
 					 		mapValues_<%=cid%>.put(<%=name%>, FormatterUtils.format_DateInUTC(<%=columnNode%>,  <%=column.getPattern()%>));
 				 		<% } else { %>
-					 		mapValues_<%=cid%>.put(<%=name%>, <%=columnNode%>);
+					 		mapValues_<%=cid%>.put(<%=name%>, <%=itemValue%>);
 						<% } %>
 				   }
 				   
 			<%   }
 		}
+		}
+		if (branches.size() > 1 || conditions.get(0) != null) { %>
+			}
+<%		}
  }
 
 for(String[] isJSonEntry: isJSONList){
@@ -193,6 +250,8 @@ if ("INSERT".equalsIgnoreCase(dataAction)) {
 		
 <% } else if ("UPDATE".equalsIgnoreCase(dataAction)) {	%>
 
+		// a new specification for each row: nothing is kept from the previous row
+		updateItemSpec_<%=cid%> = new com.amazonaws.services.dynamodbv2.document.spec.UpdateItemSpec();
 		<% if(sortKey !=null && !sortKey.isEmpty() && !sortKey.equals("\"\"")){	%>				
 			updateItemSpec_<%=cid%> = updateItemSpec_<%=cid%>.withPrimaryKey(<%=partitionKey%>, partitionKeyValue_<%=cid%>,
 																			 <%=sortKey%>, sortKeyValue_<%=cid%>);				
@@ -205,13 +264,27 @@ if ("INSERT".equalsIgnoreCase(dataAction)) {
 		java.util.HashMap<String,String> nameMapRevert_<%=cid%> = new java.util.HashMap<String,String>();						
 		
 	<%	for(Map<String,String> mapping : nameMappingTable) {
+			// a name or placeholder typed between quotes (a new row reads "newLine") is taken without them
 			String placeholder = mapping.get("PLACEHOLDER");
 			String name = mapping.get("NAME");
+			if (placeholder != null && placeholder.trim().matches("\"[^\"\\\\]*\"")) {
+				placeholder = placeholder.trim().substring(1, placeholder.trim().length() - 1);
+			}
+			if (name != null && name.trim().matches("\"[^\"\\\\]*\"")) {
+				name = name.trim().substring(1, name.trim().length() - 1);
+			}
+			// a row without name or placeholder (a new row) is left out
+			if (name == null || name.trim().isEmpty() || placeholder == null || placeholder.trim().isEmpty()) {
+				continue;
+			}
 	%>
 			nameMap_<%=cid%>.put("<%=placeholder%>", "<%=name%>");
 			nameMapRevert_<%=cid%>.put("<%=name%>","<%=placeholder%>");
 	<% 	} %>
 		
+		// set #name = :value for each attribute: the attribute is named by its placeholder of the Name mapping,
+		// otherwise by #n0, #n1...; the values by :v0, :v1... (any attribute name works, reserved words included)
+		java.util.HashMap<String,String> expressionNames_<%=cid%> = new java.util.HashMap<String,String>();
 		StringBuilder updateExpression_<%=cid%> = new StringBuilder();
 		updateExpression_<%=cid%>.append("set ");
 		int countValue_<%=cid%>=0;
@@ -220,27 +293,31 @@ if ("INSERT".equalsIgnoreCase(dataAction)) {
 					updateExpression_<%=cid%>.append(", ");
 			}
 				
-			if(nameMapRevert_<%=cid%>.containsKey(entry.getKey())){
-					updateExpression_<%=cid%>.append(nameMapRevert_<%=cid%>.get(entry.getKey()));
-					updateExpression_<%=cid%>.append(" =:"+entry.getKey());
-			}else{
-					updateExpression_<%=cid%>.append(entry.getKey()+"  =:"+entry.getKey());
+			String attributeName_<%=cid%> = nameMapRevert_<%=cid%>.get(entry.getKey());
+			if(attributeName_<%=cid%> == null){
+					attributeName_<%=cid%> = "#n" + countValue_<%=cid%>;
+					while(nameMap_<%=cid%>.containsKey(attributeName_<%=cid%>) || expressionNames_<%=cid%>.containsKey(attributeName_<%=cid%>)){
+						attributeName_<%=cid%> = attributeName_<%=cid%> + "_";
+					}
 			}
+			expressionNames_<%=cid%>.put(attributeName_<%=cid%>, entry.getKey());
+			updateExpression_<%=cid%>.append(attributeName_<%=cid%> + " = :v" + countValue_<%=cid%>);
 
-			valueMap_<%=cid%>.put(":"+entry.getKey(), entry.getValue());
+			valueMap_<%=cid%>.put(":v" + countValue_<%=cid%>, entry.getValue());
 			countValue_<%=cid%>++;
 		}
 		
 		<%	if(isLog4jEnabled) { %>	
 			log.debug("update expression: "+updateExpression_<%=cid%>.toString());
-			log.debug("value map: "+nameMap_<%=cid%>.toString());
+			log.debug("value map: "+expressionNames_<%=cid%>.toString());
 			log.debug("value map: "+valueMap_<%=cid%>.toString());
 		<%	} %>
 		
-		updateItemSpec_<%=cid%> = updateItemSpec_<%=cid%>.withUpdateExpression(updateExpression_<%=cid%>.toString())
-														 .withValueMap(valueMap_<%=cid%>);	
-		if(nameMap_<%=cid%>.size()>0) {
-			updateItemSpec_<%=cid%> = updateItemSpec_<%=cid%>.withNameMap(nameMap_<%=cid%>);
+		// without attribute to set, the key alone: a missing item is created, an existing one is left as it is
+		if(countValue_<%=cid%> > 0) {
+			updateItemSpec_<%=cid%> = updateItemSpec_<%=cid%>.withUpdateExpression(updateExpression_<%=cid%>.toString())
+															 .withValueMap(valueMap_<%=cid%>)
+															 .withNameMap(expressionNames_<%=cid%>);
 		}
 		
 		table_<%=cid%>.updateItem(updateItemSpec_<%=cid%>);
