@@ -483,7 +483,7 @@ public class RegisterManagement {
             uniqueId = uniqueId.replace("=", "%3D");
             uniqueId = uniqueId.replace("?", "%3F");
             uniqueId = uniqueId.replace("\\", "%5C");
-            registURL = new URL("https://www.deilink.fr/#/talaxie/install?uid=" + uniqueId + "&prd=" + brandingService.getAcronym() //$NON-NLS-1$ //$NON-NLS-2$
+            registURL = new URL("https://www.deilink.fr/installation-talaxie/?uid=" + uniqueId + "&prd=" + brandingService.getAcronym() //$NON-NLS-1$ //$NON-NLS-2$
                     + getInstallUserParams());
             PlatformUI.getWorkbench().getBrowserSupport().getExternalBrowser().openURL(registURL);
             CommonsPlugin.setMavenOfflineState(false);

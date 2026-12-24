@@ -1,5 +1,5 @@
 # Studio-se-master
-http://www.deilink.fr
+[Talaxie website](https://talaxie.deilink.fr/) · [Download](https://www.deilink.fr/en/telechargement/?utm_source=github&utm_medium=readme&utm_campaign=studio-se-master#versions) · by [DeiLink](https://www.deilink.fr/en/)
 
 ![alt text](https://www.deilink.fr/image/talaxie_logo.jpg "Talaxie")
 
@@ -73,16 +73,18 @@ All Talaxie Studio projects follow the same file structure:
 
 ## Download
 
-You can download this product from the [Talaxie website](https://www.deilink.fr?qt-product_tos_download_new=0&utm_medium=communityext&utm_source=github&utm_campaign=tosbd).
+You can download Talaxie from the [download page](https://www.deilink.fr/en/telechargement/?utm_source=github&utm_medium=readme&utm_campaign=studio-se-master#versions). The [installation guide](https://www.deilink.fr/en/installer-talaxie/) covers the prerequisites and the first launch.
 
 
 ## Usage and Documentation
 
-Documentation is available on [Talaxie Help Center](https://deilink.fr/).
+Documentation is available on the [Talaxie website](https://talaxie.deilink.fr/): [palette components](https://talaxie.deilink.fr/components/index.html) and [release notes](https://talaxie.deilink.fr/release.html).
+
+Moving from Talend Open Studio? Read [Migrating from Talend Open Studio to Talaxie](https://www.deilink.fr/en/migrer-talend-open-studio-vers-talaxie/). To run your jobs in production without Talend Administration Center, see [Scheduling and monitoring Talend jobs without TAC](https://www.deilink.fr/en/ordonnancer-jobs-talend-sans-tac/).
 
 ## Support
 
-You can ask for help through our [contact page](https://www.deilink.fr/contact/#talaxie).
+You can ask for help through our [contact page](https://www.deilink.fr/en/contact/#talaxie). [Professional support](https://talaxie.deilink.fr/support.html) is also available.
 
 
 ## Contributing

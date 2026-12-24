@@ -1,5 +1,5 @@
 # Talaxie Open Studio for Data Quality
-https://www.deilink.fr
+[Talaxie website](https://talaxie.deilink.fr/) · [Download](https://www.deilink.fr/en/telechargement/?utm_source=github&utm_medium=readme&utm_campaign=tdq-studio-se#versions) · by [DeiLink](https://www.deilink.fr/en/)
 
 
 ![alt text](https://www.deilink.fr/image/talaxie_logo.jpg "Talaxie")

@@ -39,7 +39,7 @@ public class ResourceToolbarHandler extends AbstractHandler {
 
     public static final String CLOUD_ORIG_URL = "https://www.talend.com/free-trial";//$NON-NLS-1$
 
-    public static final String WHATS_NEW_URL = "https://www.deilink.fr/#/release";//$NON-NLS-1$
+    public static final String WHATS_NEW_URL = "https://talaxie.deilink.fr/release.html";//$NON-NLS-1$
 
     public static final String PLANS_URL = "https://www.deilink.fr/#/pricing/";//$NON-NLS-1$
 
