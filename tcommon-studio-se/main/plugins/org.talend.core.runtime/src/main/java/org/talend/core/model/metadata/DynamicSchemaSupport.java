@@ -81,7 +81,9 @@ public final class DynamicSchemaSupport {
                 || "tJavaRow".equals(component)
                 || "tMap".equals(component) || "tLogRow".equals(component)
                 || "tReplicate".equals(component) || "tFilterRow".equals(component)
-                || "tFilterColumns".equals(component);
+                || "tFilterColumns".equals(component)
+                // Custom components declare it with SUPPORTS_DYNAMIC_SCHEMA="true" in their HEADER.
+                || node.getComponent().isSupportDynamicSchema();
     }
 
     private static boolean supportsDataAction(String component, String action) {

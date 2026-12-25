@@ -62,6 +62,7 @@ import org.talend.designer.core.model.utils.emf.component.HEADERType;
  *   <li>{@link org.talend.designer.core.model.utils.emf.component.impl.HEADERTypeImpl#getOUTPUTTYPE <em>OUTPUTTYPE</em>}</li>
  *   <li>{@link org.talend.designer.core.model.utils.emf.component.impl.HEADERTypeImpl#isSPARKACTION <em>SPARKACTION</em>}</li>
  *   <li>{@link org.talend.designer.core.model.utils.emf.component.impl.HEADERTypeImpl#isACTIVE_DB_COLUMNS <em>ACTIVE DB COLUMNS</em>}</li>
+ *   <li>{@link org.talend.designer.core.model.utils.emf.component.impl.HEADERTypeImpl#isSUPPORTS_DYNAMIC_SCHEMA <em>SUPPORTS DYNAMIC SCHEMA</em>}</li>
  * </ul>
  *
  * @generated
@@ -949,6 +950,35 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
      * @ordered
      */
     protected boolean aCTIVE_DB_COLUMNSESet;
+
+    /**
+     * The default value of the '{@link #isSUPPORTS_DYNAMIC_SCHEMA() <em>SUPPORTS DYNAMIC SCHEMA</em>}' attribute.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @see #isSUPPORTS_DYNAMIC_SCHEMA()
+     * @generated
+     * @ordered
+     */
+    protected static final boolean SUPPORTS_DYNAMIC_SCHEMA_EDEFAULT = false;
+
+    /**
+     * The cached value of the '{@link #isSUPPORTS_DYNAMIC_SCHEMA() <em>SUPPORTS DYNAMIC SCHEMA</em>}' attribute.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @see #isSUPPORTS_DYNAMIC_SCHEMA()
+     * @generated
+     * @ordered
+     */
+    protected boolean sUPPORTS_DYNAMIC_SCHEMA = SUPPORTS_DYNAMIC_SCHEMA_EDEFAULT;
+
+    /**
+     * This is true if the SUPPORTS DYNAMIC SCHEMA attribute has been set.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @generated
+     * @ordered
+     */
+    protected boolean sUPPORTS_DYNAMIC_SCHEMAESet;
 
     /**
      * <!-- begin-user-doc -->
@@ -2067,6 +2097,52 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
      * <!-- end-user-doc -->
      * @generated
      */
+    public boolean isSUPPORTS_DYNAMIC_SCHEMA() {
+        return sUPPORTS_DYNAMIC_SCHEMA;
+    }
+
+    /**
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @generated
+     */
+    public void setSUPPORTS_DYNAMIC_SCHEMA(boolean newSUPPORTS_DYNAMIC_SCHEMA) {
+        boolean oldSUPPORTS_DYNAMIC_SCHEMA = sUPPORTS_DYNAMIC_SCHEMA;
+        sUPPORTS_DYNAMIC_SCHEMA = newSUPPORTS_DYNAMIC_SCHEMA;
+        boolean oldSUPPORTS_DYNAMIC_SCHEMAESet = sUPPORTS_DYNAMIC_SCHEMAESet;
+        sUPPORTS_DYNAMIC_SCHEMAESet = true;
+        if (eNotificationRequired())
+            eNotify(new ENotificationImpl(this, Notification.SET, ComponentPackage.HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA, oldSUPPORTS_DYNAMIC_SCHEMA, sUPPORTS_DYNAMIC_SCHEMA, !oldSUPPORTS_DYNAMIC_SCHEMAESet));
+    }
+
+    /**
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @generated
+     */
+    public void unsetSUPPORTS_DYNAMIC_SCHEMA() {
+        boolean oldSUPPORTS_DYNAMIC_SCHEMA = sUPPORTS_DYNAMIC_SCHEMA;
+        boolean oldSUPPORTS_DYNAMIC_SCHEMAESet = sUPPORTS_DYNAMIC_SCHEMAESet;
+        sUPPORTS_DYNAMIC_SCHEMA = SUPPORTS_DYNAMIC_SCHEMA_EDEFAULT;
+        sUPPORTS_DYNAMIC_SCHEMAESet = false;
+        if (eNotificationRequired())
+            eNotify(new ENotificationImpl(this, Notification.UNSET, ComponentPackage.HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA, oldSUPPORTS_DYNAMIC_SCHEMA, SUPPORTS_DYNAMIC_SCHEMA_EDEFAULT, oldSUPPORTS_DYNAMIC_SCHEMAESet));
+    }
+
+    /**
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @generated
+     */
+    public boolean isSetSUPPORTS_DYNAMIC_SCHEMA() {
+        return sUPPORTS_DYNAMIC_SCHEMAESet;
+    }
+
+    /**
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @generated
+     */
     public String getTYPE() {
         return tYPE;
     }
@@ -2286,6 +2362,8 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
                 return isSPARKACTION() ? Boolean.TRUE : Boolean.FALSE;
             case ComponentPackage.HEADER_TYPE__ACTIVE_DB_COLUMNS:
                 return isACTIVE_DB_COLUMNS() ? Boolean.TRUE : Boolean.FALSE;
+            case ComponentPackage.HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA:
+                return isSUPPORTS_DYNAMIC_SCHEMA() ? Boolean.TRUE : Boolean.FALSE;
         }
         return super.eGet(featureID, resolve, coreType);
     }
@@ -2407,6 +2485,9 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
                 return;
             case ComponentPackage.HEADER_TYPE__ACTIVE_DB_COLUMNS:
                 setACTIVE_DB_COLUMNS(((Boolean)newValue).booleanValue());
+                return;
+            case ComponentPackage.HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA:
+                setSUPPORTS_DYNAMIC_SCHEMA(((Boolean)newValue).booleanValue());
                 return;
         }
         super.eSet(featureID, newValue);
@@ -2530,6 +2611,9 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
             case ComponentPackage.HEADER_TYPE__ACTIVE_DB_COLUMNS:
                 unsetACTIVE_DB_COLUMNS();
                 return;
+            case ComponentPackage.HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA:
+                unsetSUPPORTS_DYNAMIC_SCHEMA();
+                return;
         }
         super.eUnset(featureID);
     }
@@ -2615,6 +2699,8 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
                 return isSetSPARKACTION();
             case ComponentPackage.HEADER_TYPE__ACTIVE_DB_COLUMNS:
                 return isSetACTIVE_DB_COLUMNS();
+            case ComponentPackage.HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA:
+                return isSetSUPPORTS_DYNAMIC_SCHEMA();
         }
         return super.eIsSet(featureID);
     }
@@ -2700,6 +2786,8 @@ public class HEADERTypeImpl extends EObjectImpl implements HEADERType {
         if (sPARKACTIONESet) result.append(sPARKACTION); else result.append("<unset>");
         result.append(", aCTIVE_DB_COLUMNS: ");
         if (aCTIVE_DB_COLUMNSESet) result.append(aCTIVE_DB_COLUMNS); else result.append("<unset>");
+        result.append(", sUPPORTS_DYNAMIC_SCHEMA: ");
+        if (sUPPORTS_DYNAMIC_SCHEMAESet) result.append(sUPPORTS_DYNAMIC_SCHEMA); else result.append("<unset>");
         result.append(')');
         return result.toString();
     }

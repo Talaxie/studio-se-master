@@ -342,6 +342,23 @@ public class CLASS {
             return dropTableSQL.toString();
         }
         
+        /**
+         * Default length of a database type in the mapping (defaultLength), 0 when the mapping has none or ignores the
+         * length of the type.
+         */
+        protected int getMappingDefaultLength(MappingTypeRetriever mappingType, String dataType) {
+            if (mappingType == null || dataType == null || mappingType.getDbms() == null
+                    || mappingType.getDbms().getDefaultLengthPrecision() == null || mappingType.isLengthIgnored(getDBMSId(), dataType)) {
+                return 0;
+            }
+            for (org.talend.core.model.metadata.DbDefaultLengthAndPrecision defaults : mappingType.getDbms().getDefaultLengthPrecision()) {
+                if (dataType.equalsIgnoreCase(defaults.getDbTypeName()) && defaults.getDefaultLength() != null) {
+                    return defaults.getDefaultLength();
+                }
+            }
+            return 0;
+        }
+
         public String getCreateTableSQL(List<Column> columnList) {
             MappingTypeRetriever mappingType = MetadataTalendType.getMappingTypeRetriever(getDBMSId());
             StringBuilder createSQL = new StringBuilder();
@@ -388,7 +405,9 @@ public class CLASS {
                         } else {
                             dataType = column.getColumn().getType();
                         }
-                        Integer length = column.getColumn().getLength() == null ? SYBASE.equalsIgnoreCase(getDBMSId()) ? 1 : 0 : column.getColumn().getLength();
+                        // no length in the schema: default length of the type in the mapping (as the schema editor
+                        // of the Studio fills it), otherwise VARCHAR(0) or CHAR(0) is refused by most databases
+                        Integer length = column.getColumn().getLength() == null ? SYBASE.equalsIgnoreCase(getDBMSId()) ? 1 : getMappingDefaultLength(mappingType, dataType) : column.getColumn().getLength();
                         if ((MYSQL.equalsIgnoreCase(getDBMSId()) || SINGLESTORE.equalsIgnoreCase(getDBMSId())) && dataType.endsWith("UNSIGNED")) {                            
                             createSQL.append(dataType.substring(0,dataType.indexOf("UNSIGNED"))) ;                            
                         }else if(ORACLE.equalsIgnoreCase(getDBMSId()) && dataType.matches("TIMESTAMP WITH TIME ZONE")){

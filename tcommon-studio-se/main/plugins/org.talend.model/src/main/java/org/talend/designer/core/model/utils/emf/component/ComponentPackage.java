@@ -1249,13 +1249,22 @@ public interface ComponentPackage extends EPackage {
     int HEADER_TYPE__ACTIVE_DB_COLUMNS = 36;
 
     /**
+     * The feature id for the '<em><b>SUPPORTS DYNAMIC SCHEMA</b></em>' attribute.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @generated
+     * @ordered
+     */
+    int HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA = 37;
+
+    /**
      * The number of structural features of the '<em>HEADER Type</em>' class.
      * <!-- begin-user-doc -->
      * <!-- end-user-doc -->
      * @generated
      * @ordered
      */
-    int HEADER_TYPE_FEATURE_COUNT = 37;
+    int HEADER_TYPE_FEATURE_COUNT = 38;
 
     /**
      * The meta object id for the '{@link org.talend.designer.core.model.utils.emf.component.impl.IMPORTSTypeImpl <em>IMPORTS Type</em>}' class.
@@ -3779,6 +3788,17 @@ public interface ComponentPackage extends EPackage {
     EAttribute getHEADERType_ACTIVE_DB_COLUMNS();
 
     /**
+     * Returns the meta object for the attribute '{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isSUPPORTS_DYNAMIC_SCHEMA <em>SUPPORTS DYNAMIC SCHEMA</em>}'.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @return the meta object for the attribute '<em>SUPPORTS DYNAMIC SCHEMA</em>'.
+     * @see org.talend.designer.core.model.utils.emf.component.HEADERType#isSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #getHEADERType()
+     * @generated
+     */
+    EAttribute getHEADERType_SUPPORTS_DYNAMIC_SCHEMA();
+
+    /**
      * Returns the meta object for the attribute '{@link org.talend.designer.core.model.utils.emf.component.HEADERType#getTYPE <em>TYPE</em>}'.
      * <!-- begin-user-doc -->
      * <!-- end-user-doc -->
@@ -6104,6 +6124,14 @@ public interface ComponentPackage extends EPackage {
          * @generated
          */
         EAttribute HEADER_TYPE__ACTIVE_DB_COLUMNS = eINSTANCE.getHEADERType_ACTIVE_DB_COLUMNS();
+
+        /**
+         * The meta object literal for the '<em><b>SUPPORTS DYNAMIC SCHEMA</b></em>' attribute feature.
+         * <!-- begin-user-doc -->
+         * <!-- end-user-doc -->
+         * @generated
+         */
+        EAttribute HEADER_TYPE__SUPPORTS_DYNAMIC_SCHEMA = eINSTANCE.getHEADERType_SUPPORTS_DYNAMIC_SCHEMA();
 
         /**
          * The meta object literal for the '<em><b>TYPE</b></em>' attribute feature.

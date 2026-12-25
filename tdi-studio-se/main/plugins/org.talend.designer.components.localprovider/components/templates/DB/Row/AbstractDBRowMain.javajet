@@ -30,6 +30,8 @@ dbquery = org.talend.core.model.utils.NodeUtil.replaceCRLFInMEMO_SQL(dbquery);
 List<Map<String, String>> prepareStatementParameters = (List<Map<String,String>>)ElementParameterParser.getObjectValue(node, "__SET_PREPAREDSTATEMENT_PARAMETERS__");
 String use_NB_Line = ElementParameterParser.getValue(node, "__USE_NB_LINE__");
 String dbType = ElementParameterParser.getValue(node, "__TYPE__");
+// Statements whose result sets and update counts are added up into NB_LINE (count_<cid>)
+boolean countResults = "Teradata".equals(dbType) || "MSSQL".equals(dbType) || "AS400".equals(dbType);
 String incomingConnName = null;
 Set<String> inputCols = new HashSet<String>();
 List<IMetadataColumn> columnList = null;
@@ -90,7 +92,7 @@ if(("true").equals(propagateRecordset)){
 	java.sql.ResultSet rs_<%=cid %> = null;
 <%
 }
-if("Teradata".equals(dbType)||"MSSQL".equals(dbType)){
+if(countResults){
 %>
 	boolean isResultSet_<%=cid %> = false;
 <%
@@ -119,7 +121,7 @@ try {
 			rs_<%=cid %> = pstmt_<%=cid %>.executeQuery();
 <%
 		} else {
-			if("Teradata".equals(dbType)||"MSSQL".equals(dbType)){
+			if(countResults){
 %>
 				isResultSet_<%=cid %> = pstmt_<%=cid %>.execute();
 <%			
@@ -135,7 +137,7 @@ try {
 			rs_<%=cid %> = stmt_<%=cid %>.executeQuery(query_<%=cid %>);
 <%
 		} else {
-			if("Teradata".equals(dbType)||"MSSQL".equals(dbType)){
+			if(countResults){
 %>
 				isResultSet_<%=cid %> = stmt_<%=cid %>.execute(query_<%=cid %>);
 <%			
@@ -147,7 +149,7 @@ try {
 		}
 	}
 	log4jCodeGenerateUtil.logInfo(node,"debug",cid+" - Execute the query: '\" + query_" + cid  + " + \"' has finished.");
-	if("Teradata".equals(dbType)||"MSSQL".equals(dbType)){
+	if(countResults){
 		if(("true").equals(propagateRecordset)) {
 %>
 			count_<%=cid %>++;
@@ -247,7 +249,7 @@ try {
 					}
 					}
 				%>
-				<%=rejectConnName%>.errorCode = ((java.sql.SQLException)e).getSQLState();
+				<%=rejectConnName%>.errorCode = e instanceof java.sql.SQLException ? ((java.sql.SQLException)e).getSQLState() : null;
 				<%=rejectConnName%>.errorMessage = e.getMessage() + " - Line: " + tos_count_<%=node.getUniqueName() %>;
 				<%
 			} else {

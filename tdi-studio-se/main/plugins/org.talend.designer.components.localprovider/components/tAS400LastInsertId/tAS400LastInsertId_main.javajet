@@ -1,17 +1,18 @@
-<%@ jet 
+<%@ jet
 imports="
-    org.talend.core.model.process.INode 
-    org.talend.core.model.process.ElementParameterParser 
+    org.talend.core.model.process.INode
+    org.talend.core.model.process.ElementParameterParser
     org.talend.designer.codegen.config.CodeGeneratorArgument
     org.talend.core.model.metadata.IMetadataTable
     org.talend.core.model.metadata.IMetadataColumn
+    org.talend.core.model.metadata.types.JavaTypesManager
     org.talend.core.model.process.ElementParameterParser
     org.talend.core.model.process.IConnection
     org.talend.core.model.process.EConnectionType
     java.util.List
     java.util.Set
     java.util.HashSet
-" 
+"
 %>
 
 <%
@@ -49,40 +50,80 @@ if(incomingConns != null && incomingConns.size() > 0 && incomingConns.get(0) != 
 	dataAction = ElementParameterParser.getValue(previousNode,"__DATA_ACTION__");
 }
 //end feature9001 get the ouput cid
-if ( previousNode != null && ("INSERT").equals(dataAction)) {
-	List<? extends IConnection> outgoingConns = node.getOutgoingSortedConnections();
-	if(outgoingConns != null && outgoingConns.size() > 0) {
-	    for(IConnection outgoingConn : outgoingConns) {
-	        if(outgoingConn.getLineStyle().equals(EConnectionType.FLOW_MAIN)) {
-	            IMetadataTable outputMetadataTable = outgoingConn.getMetadataTable();
-	            List<IMetadataColumn> outputSchema = outputMetadataTable.getListColumns();
-	            if(outputSchema != null && outputSchema.size() > 0) {
-	                for(IMetadataColumn column : outputSchema) {
-	                    if(incomingColumns.contains(column.getLabel())) {
-	                        %>
-	                        <%=outgoingConn.getName()%>.<%=column.getLabel()%> = <%=incomingConnName%>.<%=column.getLabel()%>;
-	                        <%
-	                    }
-	                }
-	                %>
-	                java.sql.ResultSet rs_<%=cid %> = pstmt_<%=previousCID %>.getGeneratedKeys();
-	                if(rs_<%=cid %> == null){
-                        throw new RuntimeException("Auto-generated column resultset is null, please check confiugration of <%=previousCID %>");
-	                } else {
-    	                if(rs_<%=cid %>.next()) {
-    	                    <%=outgoingConn.getName() %>.last_insert_id = rs_<%=cid %>.getInt(1);
-    	                }
-	                }
-	                nb_line_<%=cid%>++;
-	                <%
-	            }
-	        }
-	    }
+// The generated key is read only after an Insert. After another action (or another component), the columns of the
+// flow go through and last_insert_id stays empty.
+boolean readKey = previousNode != null && ("INSERT").equals(dataAction);
+// No generated key after a batch (the rows are written later) or without "Return generated keys"
+String noKeyMessage = null;
+if (readKey) {
+	boolean returnKeys = "true".equals(ElementParameterParser.getValue(previousNode, "__RETURN_GENERATED_KEYS__"));
+	List<? extends IConnection> previousRejects = previousNode.getOutgoingConnections("REJECT");
+	boolean previousBatch = "true".equals(ElementParameterParser.getValue(previousNode, "__USE_BATCH_SIZE__"))
+			&& (previousRejects == null || previousRejects.isEmpty());
+	if (!returnKeys || previousBatch) {
+		noKeyMessage = cid + ": " + previousCID + " gives no generated key. In its Advanced settings, check \\\"Return generated keys\\\" and uncheck \\\"Use Batch Size\\\".";
 	}
-} else {
-%>
-	// when tAS400Output Action on data is Insert this component is active.
-<%
+}
+List<? extends IConnection> outgoingConns = node.getOutgoingSortedConnections();
+if(outgoingConns != null && outgoingConns.size() > 0) {
+    for(IConnection outgoingConn : outgoingConns) {
+        if(outgoingConn.getLineStyle().equals(EConnectionType.FLOW_MAIN)) {
+            IMetadataTable outputMetadataTable = outgoingConn.getMetadataTable();
+            List<IMetadataColumn> outputSchema = outputMetadataTable.getListColumns();
+            if(outputSchema != null && outputSchema.size() > 0) {
+                IMetadataColumn idColumn = null;
+                for(IMetadataColumn column : outputSchema) {
+                    if(incomingColumns.contains(column.getLabel())) {
+                        %>
+                        <%=outgoingConn.getName()%>.<%=column.getLabel()%> = <%=incomingConnName%>.<%=column.getLabel()%>;
+                        <%
+                    }
+                    if("last_insert_id".equals(column.getLabel())) {
+                        idColumn = column;
+                    }
+                }
+                if (readKey && noKeyMessage != null) {
+                    %>
+                    if (true) {
+                        throw new RuntimeException("<%=noKeyMessage%>");
+                    }
+                    <%
+                } else if (readKey && idColumn != null) {
+                    // the key is read with the type of the column (an identity BIGINT does not fit in an Integer)
+                    String javaType = JavaTypesManager.getTypeToGenerate(idColumn.getTalendType(), true);
+                    String getter = "getInt";
+                    if ("Long".equals(javaType)) {
+                        getter = "getLong";
+                    } else if ("Short".equals(javaType)) {
+                        getter = "getShort";
+                    } else if ("BigDecimal".equals(javaType)) {
+                        getter = "getBigDecimal";
+                    } else if ("String".equals(javaType)) {
+                        getter = "getString";
+                    } else if ("Double".equals(javaType)) {
+                        getter = "getDouble";
+                    } else if ("Float".equals(javaType)) {
+                        getter = "getFloat";
+                    } else if ("Object".equals(javaType)) {
+                        getter = "getObject";
+                    }
+                    %>
+                    try (java.sql.ResultSet rs_<%=cid %> = pstmt_<%=previousCID %>.getGeneratedKeys()) {
+                        if(rs_<%=cid %> == null){
+                            throw new RuntimeException("<%=cid%>: <%=previousCID%> gives no generated key. In its Advanced settings, check \"Return generated keys\" and uncheck \"Use Batch Size\".");
+                        }
+                        if(rs_<%=cid %>.next()) {
+                            <%=outgoingConn.getName() %>.last_insert_id = rs_<%=cid %>.<%=getter%>(1);
+                        }
+                    }
+                    <%
+                }
+                %>
+                nb_line_<%=cid%>++;
+                <%
+            }
+        }
+    }
 }
 %>
 

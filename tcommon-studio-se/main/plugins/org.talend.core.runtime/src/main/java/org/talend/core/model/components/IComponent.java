@@ -240,6 +240,17 @@ public interface IComponent {
 
     boolean isSupportDbType();
 
+    /**
+     * Whether the component declares, with {@code SUPPORTS_DYNAMIC_SCHEMA="true"} in the HEADER of its descriptor, that
+     * its templates handle a Dynamic column ({@code routines.system.Dynamic}). Used by {@code DynamicSchemaSupport} in
+     * addition to its built-in list, so that custom components can accept the Dynamic type.
+     *
+     * @return {@code true} if the component handles a Dynamic column.
+     */
+    default boolean isSupportDynamicSchema() {
+        return false;
+    }
+
     boolean isAllowedPropagated();
 
     String getTemplateFolder();

@@ -23,7 +23,9 @@ public class DynamicSchemaSupportTest {
     private static INode node(String componentName, String framework, String driver, boolean csv, Map<String, Object> overrides) {
         ClassLoader loader = DynamicSchemaSupportTest.class.getClassLoader();
         IComponent component = (IComponent) Proxy.newProxyInstance(loader, new Class<?>[] { IComponent.class },
-                (p, method, args) -> "getName".equals(method.getName()) ? componentName : null);
+                (p, method, args) -> "getName".equals(method.getName()) ? componentName
+                        : "isSupportDynamicSchema".equals(method.getName())
+                                ? Boolean.TRUE.equals(overrides.get("SUPPORTS_DYNAMIC_SCHEMA")) : null);
         IProcess process = (IProcess) Proxy.newProxyInstance(loader, new Class<?>[] { IProcess.class },
                 (p, method, args) -> "getComponentsType".equals(method.getName()) ? framework : null);
         return (INode) Proxy.newProxyInstance(loader, new Class<?>[] { INode.class }, (p, method, args) -> {
@@ -94,6 +96,16 @@ public class DynamicSchemaSupportTest {
         assertTrue(DynamicSchemaSupport.supports(node("tFileInputDelimited", "DI", null, false)));
         assertFalse(DynamicSchemaSupport.supports(node("tMap", "SPARK", null, false)));
         assertTrue(DynamicSchemaSupport.supports(node("tFileOutputDelimited", "DI", null, true)));
+    }
+
+    @Test
+    public void customComponentsThatDeclareTheDynamicSchemaAreEnabledInStandardJobsOnly() {
+        Map<String, Object> declared = Collections.singletonMap("SUPPORTS_DYNAMIC_SCHEMA", true);
+        assertTrue(DynamicSchemaSupport.supports(node("tCustomDynamicOutput", "DI", null, false, declared)));
+        assertFalse(DynamicSchemaSupport.supports(node("tCustomDynamicOutput", "DI", null, false)));
+        assertFalse(DynamicSchemaSupport.supports(node("tCustomDynamicOutput", "SPARK", null, false, declared)));
+        // A built-in component keeps its own conditions.
+        assertFalse(DynamicSchemaSupport.supports(node("tMSSqlInput", "DI", "JTDS", false, declared)));
     }
 
     @Test

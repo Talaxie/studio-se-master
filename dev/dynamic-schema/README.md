@@ -238,3 +238,18 @@ python3 dev/dynamic-schema/run_schema_editor_tests.py \
 The supplied installation is read-only for this test harness. Configuration, workspace and extracted test classes remain under `--output`. The Maven install targets core runtime/core UI and their dependencies; packaging reactor tests are skipped, while the six UI tests and the existing 89 focused tests run separately. Local installed DI and ESB plugins are synchronized with backups and unchanged launcher INI files. Distribution archives have not been repackaged for this increment.
 
 All four Java iteration recipes with their tLogRow output were rerun through ESB against SQL Server. ALL, MIXED and EMPTY each pass two rows through tJavaRow; ZERO_ROWS intentionally passes none. The mixed case checks six dynamic values and displays both complete rows. The final compact-width adjustment also passed the six SWT regressions and a targeted Maven install of core UI and its dependencies. Generated archives and private connection fixtures are excluded from the source change.
+
+## Custom components (2026-12-24)
+
+A component that is not in the built-in list of `DynamicSchemaSupport.supports` can declare that its templates handle a Dynamic column, with one attribute on the `HEADER` of its `_java.xml` descriptor:
+
+```xml
+<HEADER PLATEFORM="ALL" SERIAL="" VERSION="0.102" STATUS="ALPHA" COMPATIBILITY="ALL" AUTHOR="..."
+        RELEASE_DATE="20261224A" STARTABLE="false" SUPPORTS_DYNAMIC_SCHEMA="true">
+```
+
+The attribute defaults to `false`, so existing components keep the previous behavior. It is part of the component model (`Component.xsd`, `HEADERType.isSUPPORTS_DYNAMIC_SCHEMA()`) and exposed as `IComponent.isSupportDynamicSchema()`, a default method returning `false` that `EmfComponent` overrides from the descriptor. `supports` checks it after its built-in list: built-in components keep their own conditions (driver, existing connection, table and data actions), and the attribute only applies to Standard Java DI jobs, as for the built-in components.
+
+The other checks are unchanged: one Dynamic column per schema, in last position, with the Studio messages. Declaring the attribute is a promise made by the component's author: the templates receive the column as a `routines.system.Dynamic` (`getColumnCount()`, `getColumnMetadata(i)`, `getColumnValue(i)`, see the iteration recipe above) and must handle it, including an empty or null container. A component that declares it without handling the type fails at compilation or at run time, not before generation.
+
+`DynamicSchemaSupportTest.customComponentsThatDeclareTheDynamicSchemaAreEnabledInStandardJobsOnly` covers a declared component, an undeclared one, another framework and a built-in component that keeps its conditions. The model change was checked by loading a descriptor with the attribute set to `true`, set to `false` and absent through `ComponentResourceFactoryImpl`.

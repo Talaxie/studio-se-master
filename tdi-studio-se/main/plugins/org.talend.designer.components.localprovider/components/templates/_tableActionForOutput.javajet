@@ -313,6 +313,28 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                                     }
                                 }
                             <%
+                            } else if (AS400.equalsIgnoreCase(dbmsId)) {
+                            %>
+                                // IBM i: the table is looked for by the server itself, with the name as the job gives it
+                                // (library or schema qualifier, default library or library list of the connection,
+                                // upper case unless quoted): SQL0204 (SQLSTATE 42704) when it does not exist
+                                boolean whetherExist_<%=cid%> = false;
+                                try (java.sql.Statement isExistStmt_<%=cid%> = conn_<%=cid%>.createStatement()) {
+                                    <%
+                                    if(setQueryTimeOut_tableAction){
+                                    %>
+                                    isExistStmt_<%=cid%>.setQueryTimeout(<%= queryTimeOutInSeconds_tableAction %>);
+                                    <%
+                                    }
+                                    %>
+                                    try (java.sql.ResultSet rsExist_<%=cid%> = isExistStmt_<%=cid%>.executeQuery("SELECT 1 FROM " + tableName_<%=cid%> + " WHERE 1 = 0")) {
+                                        whetherExist_<%=cid%> = true;
+                                    } catch (java.sql.SQLException eExist_<%=cid%>) {
+                                        // any other error (no SELECT authority, for instance) means that the table is there
+                                        whetherExist_<%=cid%> = !"42704".equals(eExist_<%=cid%>.getSQLState());
+                                    }
+                                }
+                            <%
                             } else {
                             %>
                                 java.sql.DatabaseMetaData dbMetaData_<%=cid%> = conn_<%=cid%>.getMetaData();

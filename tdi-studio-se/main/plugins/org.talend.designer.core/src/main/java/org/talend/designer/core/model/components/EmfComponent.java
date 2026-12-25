@@ -4400,6 +4400,19 @@ public class EmfComponent extends AbstractBasicComponent {
         return compType.getHEADER().isSUPPORTS_DB_TYPE();
     }
 
+    @Override
+    public boolean isSupportDynamicSchema() {
+        if (compType == null) {
+            isLoaded = false;
+            try {
+                load();
+            } catch (BusinessException e) {
+                ExceptionHandler.process(e);
+            }
+        }
+        return compType.getHEADER().isSUPPORTS_DYNAMIC_SCHEMA();
+    }
+
     /*
      * (non-Javadoc)
      *

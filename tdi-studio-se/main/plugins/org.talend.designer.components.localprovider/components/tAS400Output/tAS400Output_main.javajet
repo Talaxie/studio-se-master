@@ -104,6 +104,15 @@ skeleton="../templates/db_output_bulk.skeleton"
     for(Column colStmt : stmtStructure) {
     	if(!colStmt.isReplaced() && !colStmt.isAddCol() && !colStmt.isDynamic()) {
     		colStruct.add(colStmt);
+    	} else if(colStmt.isReplaced()) {
+    		// column replaced by an expression that contains "?": the value of the flow is bound to it
+    		// (as in tPostgresqlOutput), otherwise the statement misses a parameter
+    		for(Column replacement : colStmt.getReplacement()) {
+    			if(replacement.getSqlStmt() != null && replacement.getSqlStmt().contains("?")) {
+    				colStruct.add(colStmt);
+    				break;
+    			}
+    		}
     	}
     }
 	if(isEnableDebug) {
@@ -290,6 +299,11 @@ skeleton="../templates/db_output_bulk.skeleton"
         <%
         if(("INSERT").equals(dataAction)) {
             int counter = 1;
+            // the parameters are set inside the try: a value refused by the driver follows the error path
+            %>
+            try {
+                nb_line_<%=cid%>++;
+            <%
             for(Column column : colStruct) {
                 if(column.isInsertable()) {
                     String typeToGenerate = JavaTypesManager.getTypeToGenerate(column.getColumn().getTalendType(), column.getColumn().isNullable());
@@ -327,20 +341,20 @@ skeleton="../templates/db_output_bulk.skeleton"
     		<%if (useBatch) {
     		%>
     		pstmt_<%=cid %>.addBatch();
-    		nb_line_<%=cid%>++;
     		  <%if(isEnableDebug){dbLog.data().sqlDebugPrint("globalMap.get(\""+cid+"_QUERY\")");}%>
     		  <%dbLog.data().addingToBatch(dbLog.var("nb_line"), dbLog.str(dataAction));%>
     		  	batchSizeCounter_<%=cid%>++;
     		<%
     		}else {
     		%>
-            try {
-                nb_line_<%=cid%>++;
                 <%if(isEnableDebug){dbLog.data().sqlDebugPrint("globalMap.get(\""+cid+"_QUERY\")");}%>
                 int processedCount_<%=cid%> = pstmt_<%=cid %>.executeUpdate();
                 insertedCount_<%=cid%> += processedCount_<%=cid%>;
                 rowsToCommitCount_<%=cid%> += processedCount_<%=cid%>;
                 <%dbLog.data().inserting(dbLog.var("nb_line"));%>
+            <%
+            }
+            %>
             } catch(java.sql.SQLException e) {
 globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 whetherReject_<%=cid%> = true;
@@ -374,9 +388,13 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 %>
             }
             <%
-	    }
     	} else if(("UPDATE").equals(dataAction)) {
     	    int counterCol = 1;
+            // the parameters are set inside the try: a value refused by the driver follows the error path
+            %>
+            try {
+                nb_line_<%=cid%>++;
+            <%
             for(Column column : colStruct) {
                 if(column.isUpdatable()) {
                     String typeToGenerate = JavaTypesManager.getTypeToGenerate(column.getColumn().getTalendType(), column.getColumn().isNullable());
@@ -462,20 +480,20 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
     		<%if(useBatch) {
     		%>
     		pstmt_<%=cid %>.addBatch();
-    		nb_line_<%=cid%>++;
     		<%if(isEnableDebug){dbLog.data().sqlDebugPrint("globalMap.get(\""+cid+"_QUERY\")");}%>
 			<%dbLog.data().addingToBatch(dbLog.var("nb_line"), dbLog.str(dataAction));%>
 			batchSizeCounter_<%=cid%>++;
     		<%
     		}else {
     		%>
-             try {
-                nb_line_<%=cid%>++;
                 <%if(isEnableDebug){dbLog.data().sqlDebugPrint("globalMap.get(\""+cid+"_QUERY\")");}%>
                 int processedCount_<%=cid%> = pstmt_<%=cid %>.executeUpdate();
                 updatedCount_<%=cid%> += processedCount_<%=cid%>;
                 rowsToCommitCount_<%=cid%> += processedCount_<%=cid%>;
                 <%dbLog.data().updating(dbLog.var("nb_line"));%>
+            <%
+            }
+            %>
             } catch(java.sql.SQLException e) {
 globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 whetherReject_<%=cid%> = true;
@@ -509,9 +527,12 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 %>
             }
             <%
-	    }
     	} else if (("INSERT_OR_UPDATE").equals(dataAction)) {
     		int columnIndex = 1;
+            // one try around the key lookup, the parameters and the update or insert
+            %>
+            try {
+            <%
             for(Column column : colStruct) {
                 if(column.isUpdateKey()) {
                     String typeToGenerate = JavaTypesManager.getTypeToGenerate(column.getColumn().getTalendType(), column.getColumn().isNullable());
@@ -536,7 +557,6 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 }
             }
     		if(checkCount_<%=cid%> > 0) {
-    			try {
     			<%
     			int counterCol = 1;
                 for(Column column : colStruct) {
@@ -627,43 +647,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
         			rowsToCommitCount_<%=cid%> += processedCount_<%=cid%>;
         			nb_line_<%=cid%>++;
         			<%dbLog.data().updating(dbLog.var("nb_line"));%>
-                } catch(java.sql.SQLException e) {
-globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
-                    whetherReject_<%=cid%> = true;
-                    <%
-                    if (("true").equals(dieOnError)) {
-                        %>
-                        throw(e);
-                        <%
-                    } else {
-                	%>
-                    	nb_line_<%=cid%>++;
-                    	<%
-                        if(rejectConnName != null && rejectColumnList != null && rejectColumnList.size() > 0) {
-                            %>
-                            <%=rejectConnName %> = new <%=rejectConnName %>Struct();
-                            <%
-                            for(IMetadataColumn column : columnList) {
-                                %>
-                                <%=rejectConnName%>.<%=column.getLabel()%> = <%=incomingConnName%>.<%=column.getLabel()%>;
-                                <%
-                            }
-                            %>
-                            rejectedCount_<%=cid%> = rejectedCount_<%=cid%> + 1;
-                            <%=rejectConnName%>.errorCode = ((java.sql.SQLException)e).getSQLState();
-                            <%=rejectConnName%>.errorMessage = e.getMessage() + " - Line: " + tos_count_<%=node.getUniqueName() %>;
-                            <%
-                        } else {
-                        	dbLog.logPrintedException("e.getMessage() + \"SQLSTATE=[\" + e.getSQLState() + \"] CODE[\" + e.getErrorCode() + \"]\"");
-                            %>
-                             System.err.println(e.getMessage() + " SQLSTATE=[" + e.getSQLState() + "] " + "CODE[" + e.getErrorCode() + "]");
-                            <%
-                        }
-                    }
-                    %>
-                }
     		} else {
-    			try {
     			<%
     			int counterInsert = 1;
                 for(Column columnInsert : colStruct) {
@@ -706,6 +690,7 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                     rowsToCommitCount_<%=cid%> += processedCount_<%=cid%>;
                     nb_line_<%=cid%>++;
                     <%dbLog.data().inserting(dbLog.var("nb_line"));%>
+    		}
                 } catch(java.sql.SQLException e) {
 globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                     whetherReject_<%=cid%> = true;
@@ -741,7 +726,6 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                     }
                     %>
                 }
-    		}
 
     		<%
     	} else if (("UPDATE_OR_INSERT").equals(dataAction)) {
@@ -928,6 +912,10 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
             <%
     	} else if (("DELETE").equals(dataAction)) {
     	    int keyCounter = 1;
+            // the parameters are set inside the try: a value refused by the driver follows the error path
+            %>
+            try {
+            <%
             for(Column column : colStruct) {
                 if(column.isDeleteKey()) {
                     String typeToGenerate = JavaTypesManager.getTypeToGenerate(column.getColumn().getTalendType(), column.getColumn().isNullable());
@@ -971,13 +959,15 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
    		   <%
     		}else {
     		%>
-            try {
                 <%if(isEnableDebug){dbLog.data().sqlDebugPrint("globalMap.get(\""+cid+"_QUERY\")");}%>
                 int processedCount_<%=cid%> = pstmt_<%=cid %>.executeUpdate();
                 deletedCount_<%=cid%> += processedCount_<%=cid%>;
                 rowsToCommitCount_<%=cid%> += processedCount_<%=cid%>;
                 nb_line_<%=cid%>++;
 				<%dbLog.data().deleting(dbLog.var("nb_line"));%>
+            <%
+            }
+            %>
             } catch(java.sql.SQLException e) {
 globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 whetherReject_<%=cid%> = true;
@@ -1014,7 +1004,6 @@ globalMap.put("<%=cid%>_ERROR_MESSAGE",e.getMessage());
                 %>
             }
     	<%
-    	}
     	}
         if(outgoingConns != null && outgoingConns.size() > 0) {
             %>

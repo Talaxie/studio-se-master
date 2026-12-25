@@ -52,6 +52,7 @@ import org.eclipse.emf.ecore.EObject;
  *   <li>{@link org.talend.designer.core.model.utils.emf.component.HEADERType#getOUTPUTTYPE <em>OUTPUTTYPE</em>}</li>
  *   <li>{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isSPARKACTION <em>SPARKACTION</em>}</li>
  *   <li>{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isACTIVE_DB_COLUMNS <em>ACTIVE DB COLUMNS</em>}</li>
+ *   <li>{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isSUPPORTS_DYNAMIC_SCHEMA <em>SUPPORTS DYNAMIC SCHEMA</em>}</li>
  * </ul>
  *
  * @see org.talend.designer.core.model.utils.emf.component.ComponentPackage#getHEADERType()
@@ -1368,6 +1369,61 @@ public interface HEADERType extends EObject {
      * @generated
      */
     boolean isSetACTIVE_DB_COLUMNS();
+
+    /**
+     * Returns the value of the '<em><b>SUPPORTS DYNAMIC SCHEMA</b></em>' attribute.
+     * The default value is <code>"false"</code>.
+     * <!-- begin-user-doc -->
+     * <p>
+     * If the meaning of the '<em>SUPPORTS DYNAMIC SCHEMA</em>' attribute isn't clear,
+     * there really should be more of a description here...
+     * </p>
+     * <!-- end-user-doc -->
+     * @return the value of the '<em>SUPPORTS DYNAMIC SCHEMA</em>' attribute.
+     * @see #isSetSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #unsetSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #setSUPPORTS_DYNAMIC_SCHEMA(boolean)
+     * @see org.talend.designer.core.model.utils.emf.component.ComponentPackage#getHEADERType_SUPPORTS_DYNAMIC_SCHEMA()
+     * @model default="false" unsettable="true" dataType="org.eclipse.emf.ecore.xml.type.Boolean"
+     *        extendedMetaData="kind='attribute' name='SUPPORTS_DYNAMIC_SCHEMA' namespace='##targetNamespace'"
+     * @generated
+     */
+    boolean isSUPPORTS_DYNAMIC_SCHEMA();
+
+    /**
+     * Sets the value of the '{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isSUPPORTS_DYNAMIC_SCHEMA <em>SUPPORTS DYNAMIC SCHEMA</em>}' attribute.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @param value the new value of the '<em>SUPPORTS DYNAMIC SCHEMA</em>' attribute.
+     * @see #isSetSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #unsetSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #isSUPPORTS_DYNAMIC_SCHEMA()
+     * @generated
+     */
+    void setSUPPORTS_DYNAMIC_SCHEMA(boolean value);
+
+    /**
+     * Unsets the value of the '{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isSUPPORTS_DYNAMIC_SCHEMA <em>SUPPORTS DYNAMIC SCHEMA</em>}' attribute.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @see #isSetSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #isSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #setSUPPORTS_DYNAMIC_SCHEMA(boolean)
+     * @generated
+     */
+    void unsetSUPPORTS_DYNAMIC_SCHEMA();
+
+    /**
+     * Returns whether the value of the '{@link org.talend.designer.core.model.utils.emf.component.HEADERType#isSUPPORTS_DYNAMIC_SCHEMA <em>SUPPORTS DYNAMIC SCHEMA</em>}' attribute is set.
+     * <!-- begin-user-doc -->
+     * <!-- end-user-doc -->
+     * @return whether the value of the '<em>SUPPORTS DYNAMIC SCHEMA</em>' attribute is set.
+     * @see #unsetSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #isSUPPORTS_DYNAMIC_SCHEMA()
+     * @see #setSUPPORTS_DYNAMIC_SCHEMA(boolean)
+     * @generated
+     */
+    boolean isSetSUPPORTS_DYNAMIC_SCHEMA();
 
     /**
      * Returns the value of the '<em><b>TYPE</b></em>' attribute.
